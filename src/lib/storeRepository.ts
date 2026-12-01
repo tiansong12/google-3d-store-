@@ -67,12 +67,22 @@ function sanitizeShelves(shelves: Shelf[]): Shelf[] {
     name: String(s.name || `货架 ${idx + 1}`).slice(0, 60),
     zone: String(s.zone || '').slice(0, 40),
     type: s.type === 'wall' || s.type === 'endcap' ? s.type : 'island',
+    shape: s.shape === 'round' || s.shape === 'arc' ? s.shape : 'rect',
     rows: Math.max(1, Math.min(10, Math.round(s.rows || 3))),
     cols: Math.max(1, Math.min(20, Math.round(s.cols || 6))),
     posX: Number.isFinite(s.posX) ? Number(s.posX.toFixed(3)) : 0,
     posY: Number.isFinite(s.posY) ? Number(s.posY.toFixed(3)) : 0,
     posZ: Number.isFinite(s.posZ) ? Number(s.posZ.toFixed(3)) : 0,
     rotationY: Number.isFinite(s.rotationY) ? Number(s.rotationY.toFixed(4)) : 0,
+    ...(typeof s.radius === 'number' && Number.isFinite(s.radius)
+      ? { radius: Number(s.radius.toFixed(3)) }
+      : {}),
+    ...(typeof s.startAngle === 'number' && Number.isFinite(s.startAngle)
+      ? { startAngle: Number(s.startAngle.toFixed(4)) }
+      : {}),
+    ...(typeof s.sweepAngle === 'number' && Number.isFinite(s.sweepAngle)
+      ? { sweepAngle: Number(s.sweepAngle.toFixed(4)) }
+      : {}),
     binWidth: Number.isFinite(s.binWidth) ? Number(s.binWidth.toFixed(3)) : 0.62,
     binHeight: Number.isFinite(s.binHeight) ? Number(s.binHeight.toFixed(3)) : 0.44,
     binDepth: Number.isFinite(s.binDepth) ? Number(s.binDepth.toFixed(3)) : 0.52,
@@ -91,6 +101,9 @@ function sanitizeCells(cells: Cell[]): Cell[] {
     w: Number.isFinite(c.w) ? Number(c.w.toFixed(3)) : 0.62,
     h: Number.isFinite(c.h) ? Number(c.h.toFixed(3)) : 0.44,
     d: Number.isFinite(c.d) ? Number(c.d.toFixed(3)) : 0.52,
+    ...(typeof c.facingAngle === 'number' && Number.isFinite(c.facingAngle)
+      ? { facingAngle: Number(c.facingAngle.toFixed(4)) }
+      : {}),
     skuCode: c.skuCode ? String(c.skuCode).trim().slice(0, 48) : null,
   }));
 }

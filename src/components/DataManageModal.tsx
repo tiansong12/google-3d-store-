@@ -5,8 +5,11 @@ import {
   Download,
   FileSpreadsheet,
   History,
+  Package,
   RotateCcw,
   Settings,
+  Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -14,23 +17,27 @@ import {
   downloadFailedRowsCsv,
   downloadLayoutTemplate,
   downloadSalesTemplate,
+  exportStoreBindingExcel,
   parseLayoutWorkbook,
   parseSalesWorkbook,
   type LayoutImportPreview,
   type SalesImportPreview,
 } from '../domain/excelParser';
 import type { FileDownloadResult } from '../lib/fileDownload';
-import type { ImportBatch, Sku, StoreConfig, StoreMeta } from '../types/store';
+import { exportStorePackage, parseStorePackageFile } from '../lib/localStoreVault';
+import type { ImportBatch, Sku, StoreBundle, StoreConfig, StoreMeta } from '../types/store';
 import { FileDownloadGuideModal } from './FileDownloadGuideModal';
 
 interface DataManageModalProps {
   open: boolean;
+  bundle: StoreBundle;
   storeMeta: StoreMeta;
   existingSkus: Sku[];
   categories: string[];
   importBatches: ImportBatch[];
   loadingBatches: boolean;
   isCloudSynced: boolean;
+  canDeleteStore?: boolean;
   onClose: () => void;
   onCommitLayout: (preview: LayoutImportPreview) => Promise<void>;
   onCommitSales: (preview: SalesImportPreview) => Promise<void>;
@@ -42,18 +49,23 @@ interface DataManageModalProps {
   }) => Promise<void>;
   onResetDemoData: () => Promise<void>;
   onRefreshBatches: () => Promise<void>;
+  onImportStorePackage: (pkg: StoreBundle) => void;
+  onDeleteCurrentStore?: () => void;
+  onPopulateMockData?: () => void;
 }
 
 type TabKey = 'layout' | 'sales' | 'history' | 'settings';
 
 export const DataManageModal: React.FC<DataManageModalProps> = ({
   open,
+  bundle,
   storeMeta,
   existingSkus,
   categories,
   importBatches,
   loadingBatches,
   isCloudSynced,
+  canDeleteStore = false,
   onClose,
   onCommitLayout,
   onCommitSales,
@@ -61,6 +73,9 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
   onSaveSettings,
   onResetDemoData,
   onRefreshBatches,
+  onImportStorePackage,
+  onDeleteCurrentStore,
+  onPopulateMockData,
 }) => {
   const [tab, setTab] = useState<TabKey>('layout');
   const [busy, setBusy] = useState(false);
@@ -110,10 +125,10 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
   }, [open, storeMeta, categories]);
 
   useEffect(() => {
-    if (open && tab === 'history' && isCloudSynced) {
+    if (open && tab === 'history') {
       void onRefreshBatches();
     }
-  }, [open, tab, isCloudSynced, onRefreshBatches]);
+  }, [open, tab, onRefreshBatches]);
 
   if (!open) return null;
 
@@ -155,6 +170,29 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
     }
   };
 
+  const handleImportPackageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFeedback(null);
+    setBusy(true);
+    try {
+      const imported = await parseStorePackageFile(file);
+      onImportStorePackage(imported);
+      setFeedback({
+        type: 'ok',
+        text: `已导入门店模型包「${imported.meta.name}」（${imported.layout.shelves.length} 组货架，${imported.layout.cells.length} 缸）并自动切换。`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: `导入模型包失败：${err instanceof Error ? err.message : 'JSON 格式有误'}`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-5">
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
@@ -164,7 +202,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -174,9 +212,9 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
         <div className="shrink-0 flex items-center gap-1 px-5 pt-2 border-b border-slate-200 overflow-x-auto">
           {(
             [
-              ['layout', '导入棚格图', FileSpreadsheet],
+              ['layout', '导入棚格图 / 模型包', FileSpreadsheet],
               ['sales', '导入销售数据', Upload],
-              ['history', '导入记录/回滚', History],
+              ['history', '导入记录 / 回滚', History],
               ['settings', '门店与口径设置', Settings],
             ] as [TabKey, string, React.ElementType][]
           ).map(([key, label, Icon]) => (
@@ -187,7 +225,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                 setTab(key);
                 setFeedback(null);
               }}
-              className={`relative px-3 py-2.5 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative px-3 py-2.5 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 tab === key ? 'text-[#1D4ED8]' : 'text-slate-500 hover:text-slate-900'
               }`}
             >
@@ -220,43 +258,74 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4 scrollbar-thin">
-          {/* TAB 1: LAYOUT EXCEL IMPORT */}
+          {/* TAB 1: LAYOUT EXCEL IMPORT & STORE PACKAGE */}
           {tab === 'layout' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+              {/* Store-specific Excel export bar */}
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
                 <div className="text-xs text-slate-600 space-y-0.5">
-                  <div className="font-semibold text-slate-900">Excel 棚格图规范</div>
-                  <div>每个 Sheet 自动生成 1 组 3D 货架；单元格填写打秤码；合并单元格自动展开为对应缸数。</div>
+                  <div className="font-semibold text-slate-900">
+                    导出本门店专属 Excel（内置 _layout 精确 3D 坐标与圆岛/弧形造型）
+                  </div>
+                  <div>
+                    导出的空白表与当前门店 3D 货架层列完全一致，填完打秤码后再导回即可自动还原定制空间布局。
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void runDownload(downloadLayoutTemplate)}
-                  className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-[#1D4ED8] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  下载棚格图模板 (.xlsx)
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runDownload(() =>
+                        exportStoreBindingExcel(bundle, { includeCurrentBindings: false })
+                      )
+                    }
+                    className="min-h-[34px] px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    导出本门店空白绑品模板 (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runDownload(() =>
+                        exportStoreBindingExcel(bundle, { includeCurrentBindings: true })
+                      )
+                    }
+                    className="min-h-[34px] px-3 py-1.5 text-xs font-medium text-[#1D4ED8] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    导出当前已绑品表 (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void runDownload(downloadLayoutTemplate)}
+                    className="min-h-[34px] px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    通用示例模板
+                  </button>
+                </div>
               </div>
 
-              <label className="block border-2 border-dashed border-slate-300 hover:border-[#1D4ED8] rounded-2xl p-6 text-center cursor-pointer transition-colors bg-[#FAFBFC]">
+              <label className="block border-2 border-dashed border-slate-300 hover:border-[#1D4ED8] rounded-2xl p-5 text-center cursor-pointer transition-colors bg-[#FAFBFC]">
                 <input
                   type="file"
                   accept=".xlsx,.xls"
                   onChange={handleLayoutFile}
                   className="hidden"
                 />
-                <FileSpreadsheet className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                <FileSpreadsheet className="w-7 h-7 text-slate-400 mx-auto mb-1.5" />
                 <div className="text-sm font-medium text-slate-900">
-                  点击选择棚格图 Excel 文件（.xlsx / .xls）
+                  点击上传已填好的棚格图 Excel（.xlsx / .xls）
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  文件将在浏览器端直接解析并展示校验报告，确认无误后再写入云端
+                  自动读取 _layout 空间坐标与圆形/弧形造型；无 _layout 的旧表也能兼容自动排版
                 </div>
               </label>
 
               {layoutPreview && (
                 <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-slate-900">
                       解析预览：{layoutPreview.fileName}
                     </span>
@@ -264,6 +333,19 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                       {layoutPreview.shelves.length} 组货架 · {layoutPreview.cells.length} 缸
                     </span>
                   </div>
+
+                  {layoutPreview.hasCustomLayout && (
+                    <div className="px-3 py-2 bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg text-xs text-[#1E3A8A]">
+                      已识别定制门店 <span className="font-mono">_layout</span> 空间元数据
+                      {layoutPreview.floorplan
+                        ? `（${layoutPreview.floorplan.widthMeters}m × ${layoutPreview.floorplan.depthMeters}m`
+                        : '（'}
+                      {layoutPreview.roundOrArcCount > 0
+                        ? `，含 ${layoutPreview.roundOrArcCount} 组圆形/弧形货架`
+                        : ''}
+                      ），导入后将精确还原 3D 位置与造型。
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                     <div className="p-2.5 bg-slate-50 rounded-lg">
@@ -314,7 +396,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setLayoutPreview(null)}
-                      className="min-h-[38px] px-3.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200"
+                      className="min-h-[38px] px-3.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
                     >
                       放弃
                     </button>
@@ -329,24 +411,55 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                           setLayoutPreview(null);
                           setFeedback({
                             type: 'ok',
-                            text: `棚格图已成功写入，3D 货架与 2D 网格已同步更新（已自动保存回滚备份）。`,
+                            text: '棚格图已成功导入，3D 货架与 2D 网格已同步更新（已自动保存回滚备份）。',
                           });
                         } catch (err) {
                           setFeedback({
                             type: 'err',
-                            text: `提交失败：${err instanceof Error ? err.message : '权限不足'}`,
+                            text: `提交失败：${err instanceof Error ? err.message : '操作受限'}`,
                           });
                         } finally {
                           setBusy(false);
                         }
                       }}
-                      className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-40 rounded-lg"
+                      className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-40 rounded-lg cursor-pointer"
                     >
-                      {busy ? '写入云端中...' : '确认导入并生成 3D 货架'}
+                      {busy ? '写入中...' : '确认导入并更新 3D 货架'}
                     </button>
                   </div>
                 </div>
               )}
+
+              {/* Portable .store3d.json Store Package Exchange */}
+              <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="text-xs text-slate-600 space-y-0.5">
+                  <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Package className="w-3.5 h-3.5 text-slate-500" />
+                    完整门店模型包（.store3d.json）
+                  </div>
+                  <div>跨电脑同步整店 3D 底图 + 绑定关系 + 销售数据</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void runDownload(() => exportStorePackage(bundle))}
+                    className="min-h-[34px] px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    导出模型包
+                  </button>
+                  <label className="min-h-[34px] px-3 py-1.5 text-xs font-medium text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] hover:bg-[#DBEAFE] rounded-lg flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    导入模型包
+                    <input
+                      type="file"
+                      accept=".json,.store3d.json"
+                      onChange={handleImportPackageFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
             </div>
           )}
 
@@ -367,6 +480,31 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                   下载销售模板 (.xlsx)
                 </button>
               </div>
+
+              {onPopulateMockData && bundle.layout.shelves.length > 0 && (
+                <div className="p-3.5 bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs text-[#065F46] space-y-0.5">
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      快速看效果：为当前自建门店自动生成模拟商品与销售
+                    </div>
+                    <p>
+                      保留您当前的 {bundle.layout.shelves.length} 组货架（{bundle.layout.cells.length} 缸），自动分区绑品并注入 30 天红/黄/绿品效测试销售数据。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPopulateMockData();
+                      onClose();
+                    }}
+                    className="min-h-[36px] px-3.5 py-1.5 text-xs font-medium text-white bg-[#059669] hover:bg-[#047857] rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    一键填充并看 3D 热力
+                  </button>
+                </div>
+              )}
 
               <label className="block border-2 border-dashed border-slate-300 hover:border-[#1D4ED8] rounded-2xl p-6 text-center cursor-pointer transition-colors bg-[#FAFBFC]">
                 <input
@@ -439,7 +577,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setSalesPreview(null)}
-                      className="min-h-[38px] px-3.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200"
+                      className="min-h-[38px] px-3.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200 cursor-pointer"
                     >
                       放弃
                     </button>
@@ -454,18 +592,18 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                           setSalesPreview(null);
                           setFeedback({
                             type: 'ok',
-                            text: `销售数据已导入并覆盖同日同码记录，热力图已实时刷新。`,
+                            text: '销售数据已导入并覆盖同日同码记录，热力图已实时刷新。',
                           });
                         } catch (err) {
                           setFeedback({
                             type: 'err',
-                            text: `导入失败：${err instanceof Error ? err.message : '权限不足'}`,
+                            text: `导入失败：${err instanceof Error ? err.message : '操作受限'}`,
                           });
                         } finally {
                           setBusy(false);
                         }
                       }}
-                      className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-40 rounded-lg"
+                      className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-40 rounded-lg cursor-pointer"
                     >
                       {busy ? '导入中...' : `确认导入 ${salesPreview.records.length} 条记录`}
                     </button>
@@ -478,14 +616,12 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
           {/* TAB 3: IMPORT HISTORY & ROLLBACK */}
           {tab === 'history' && (
             <div className="space-y-3">
-              {!isCloudSynced ? (
-                <div className="text-xs text-slate-500 py-8 text-center">
-                  请先在“门店与口径设置”或“分享 H5”中将当前门店初始化至云端，即可记录导入批次并支持一键回滚。
-                </div>
-              ) : loadingBatches ? (
+              {loadingBatches ? (
                 <div className="text-xs text-slate-500 py-8 text-center">加载导入记录中...</div>
               ) : importBatches.length === 0 ? (
-                <div className="text-xs text-slate-500 py-8 text-center">暂无导入历史批次</div>
+                <div className="text-xs text-slate-500 py-8 text-center">
+                  当前门店暂无导入历史批次（导入棚格图或销售表后会自动记录并支持一键回滚）
+                </div>
               ) : (
                 <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
                   {importBatches.map((b) => (
@@ -529,7 +665,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                               setBusy(false);
                             }
                           }}
-                          className="min-h-[34px] px-3 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0"
+                          className="min-h-[34px] px-3 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                           回滚
@@ -630,31 +766,49 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    setFeedback(null);
-                    try {
-                      await onResetDemoData();
-                      setFeedback({
-                        type: 'ok',
-                        text: '已载入完整 4 品类 100 缸标准示例数据并同步至云端。',
-                      });
-                    } catch (err) {
-                      setFeedback({
-                        type: 'err',
-                        text: `载入失败：${err instanceof Error ? err.message : '操作受限'}`,
-                      });
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  className="min-h-[38px] px-3.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-                >
-                  一键载入/重置 100 缸示例数据
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setFeedback(null);
+                      try {
+                        await onResetDemoData();
+                        setFeedback({
+                          type: 'ok',
+                          text: isCloudSynced
+                            ? '已重置标准示例数据并同步至云端。'
+                            : '已重置标准示例数据。',
+                        });
+                      } catch (err) {
+                        setFeedback({
+                          type: 'err',
+                          text: `载入失败：${err instanceof Error ? err.message : '操作受限'}`,
+                        });
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="min-h-[38px] px-3 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                  >
+                    重置示例数据
+                  </button>
+
+                  {canDeleteStore && onDeleteCurrentStore && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteCurrentStore();
+                        onClose();
+                      }}
+                      className="min-h-[38px] px-3 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] rounded-lg flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      删除本门店
+                    </button>
+                  )}
+                </div>
 
                 <button
                   type="button"
@@ -684,13 +838,13 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                     } catch (err) {
                       setFeedback({
                         type: 'err',
-                        text: `保存失败：${err instanceof Error ? err.message : '权限不足'}`,
+                        text: `保存失败：${err instanceof Error ? err.message : '操作受限'}`,
                       });
                     } finally {
                       setBusy(false);
                     }
                   }}
-                  className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors"
+                  className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors cursor-pointer"
                 >
                   {busy ? '保存中...' : '保存配置'}
                 </button>

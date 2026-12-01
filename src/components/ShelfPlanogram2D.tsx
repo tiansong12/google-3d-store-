@@ -85,8 +85,21 @@ export const ShelfPlanogram2D: React.FC<ShelfPlanogram2DProps> = ({
       <div className="flex-1 overflow-auto p-4 pb-24 space-y-5 scrollbar-thin">
         {shelves.map((shelf) => {
           const grid = cellGridByShelf.get(shelf.shelfId);
+          const shape = shelf.shape ?? 'rect';
           const typeLabel =
-            shelf.type === 'wall' ? '靠墙架' : shelf.type === 'endcap' ? '端头架' : '中岛柜';
+            shape === 'round'
+              ? '360° 圆形岛台'
+              : shape === 'arc'
+              ? '弧形端头架'
+              : shelf.type === 'wall'
+              ? '靠墙架'
+              : shelf.type === 'endcap'
+              ? '端头架'
+              : '中岛柜';
+          const dimLabel =
+            shape === 'round' || shape === 'arc'
+              ? `${shelf.rows}层 × ${shelf.cols}扇区（顺时针 1~${shelf.cols} 号位）`
+              : `${shelf.rows}层 × ${shelf.cols}列`;
 
           return (
             <section
@@ -97,7 +110,7 @@ export const ShelfPlanogram2D: React.FC<ShelfPlanogram2DProps> = ({
                 <div className="flex items-center gap-2 text-sm">
                   <h3 className="font-semibold text-slate-900">{shelf.name}</h3>
                   <span className="text-xs text-slate-500">
-                    {typeLabel} · {shelf.rows}层 × {shelf.cols}列
+                    {typeLabel} · {dimLabel}
                   </span>
                 </div>
                 {editMode && (

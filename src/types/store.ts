@@ -1,21 +1,64 @@
 export type ShelfType = 'wall' | 'island' | 'endcap';
+export type ShelfShape = 'rect' | 'round' | 'arc';
+export type EntranceSide = 'south' | 'north' | 'east' | 'west';
+export type AppMode = 'analytics' | 'studio';
 export type BaseMode = 'all' | 'category';
 export type HeatLevel = 'red' | 'yellow' | 'green' | 'gray';
 export type ViewMode = '3d' | '2d';
 export type CameraPreset = 'overview' | 'aisle' | 'wall' | 'island';
 export type DateRangePreset = 'today' | '7d' | '30d' | 'custom';
 
+export interface GlbShellMeta {
+  assetKey: string;
+  fileName: string;
+  sizeBytes: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  rotationY: number;
+  opacity: number;
+  visible: boolean;
+}
+
+export type FloorBlockKind = 'rect' | 'cutout' | 'pillar' | 'arc';
+
+export interface FloorBlock {
+  id: string;
+  label: string;
+  kind: FloorBlockKind;
+  x: number; // center X in meters
+  z: number; // center Z in meters
+  w: number; // width in meters
+  d: number; // depth in meters
+}
+
+export interface StoreFloorplan {
+  widthMeters: number;
+  depthMeters: number;
+  wallHeight: number;
+  entranceSide: EntranceSide;
+  floorBlocks?: FloorBlock[];
+  referenceImageDataUrl?: string;
+  referenceOpacity?: number;
+  glbShell?: GlbShellMeta;
+}
+
 export interface Shelf {
   shelfId: string;
   name: string;
   zone?: string;
   type: ShelfType;
+  shape?: ShelfShape; // default 'rect'; supports 'round' (360° circular island) & 'arc' (curved endcap)
   rows: number;
   cols: number;
   posX: number;
   posY: number;
   posZ: number;
   rotationY: number;
+  radius?: number; // outer display radius in meters for round / arc shapes
+  startAngle?: number; // radians, default 0 (12 o'clock / +Z in local frame)
+  sweepAngle?: number; // radians, default 2*PI for round, PI for arc
   binWidth: number;
   binHeight: number;
   binDepth: number;
@@ -25,13 +68,14 @@ export interface Cell {
   cellId: string;
   shelfId: string;
   row: number; // 0 = top tier in 2D / top row in Excel; rendered top-to-bottom
-  col: number; // 0-indexed left to right
+  col: number; // 0-indexed left to right (or clockwise sector index for round/arc)
   x: number;
   y: number;
   z: number;
   w: number;
   h: number;
   d: number;
+  facingAngle?: number; // world Y rotation radians for outward-facing bins (round/arc)
   skuCode: string | null;
 }
 
@@ -59,6 +103,7 @@ export interface StoreConfig {
 
 export interface StoreMeta {
   id: string;
+  storeCode?: string; // 唯一门店编号，如 MD-001
   name: string;
   description?: string;
   ownerId: string;
@@ -75,6 +120,7 @@ export interface LayoutSnapshot {
   ownerId: string;
   isPublicShare: boolean;
   version: number;
+  floorplan?: StoreFloorplan;
   shelves: Shelf[];
   cells: Cell[];
   skus: Sku[];
@@ -110,6 +156,12 @@ export interface StoreBundle {
   layout: LayoutSnapshot;
   sales: SaleRecord[];
   isCloudSynced: boolean;
+}
+
+export interface StorePackageFile {
+  schemaVersion: 'store3d.v2';
+  exportedAt: string;
+  bundle: StoreBundle;
 }
 
 export interface ShelfPlacement {
