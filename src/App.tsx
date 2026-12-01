@@ -121,6 +121,12 @@ export default function App() {
 
   // Auth listener
   useEffect(() => {
+    if (!auth) {
+      setUser(null);
+      setIsAdmin(false);
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (nextUser) {

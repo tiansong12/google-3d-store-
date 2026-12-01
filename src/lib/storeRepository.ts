@@ -10,6 +10,7 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type Firestore,
 } from 'firebase/firestore';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -17,6 +18,13 @@ import {
   handleFirestoreError,
   OperationType,
 } from './firebase';
+
+function requireDb(): Firestore {
+  if (!db) {
+    throw new Error('当前未配置 Firebase 云端文件，正运行在本地演示模式');
+  }
+  return db;
+}
 import { createDemoStoreBundle, DEFAULT_STORE_ID } from '../domain/demoData';
 import type {
   Cell,
@@ -126,7 +134,7 @@ function groupSalesByMonth(records: SaleRecord[]): Map<string, SaleRecord[]> {
 export async function checkIsUserAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
   if (user.email === BOOTSTRAPPED_ADMIN_EMAIL) return true;
-  const path = `admins/${user.uid}`;
+  if (!db) return false;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
     return snap.exists();
@@ -146,6 +154,7 @@ export function canUserEditStore(
 }
 
 export async function listAccessibleStores(user: User | null): Promise<StoreMeta[]> {
+  if (!db) return [];
   const byId = new Map<string, StoreMeta>();
 
   try {
@@ -176,6 +185,7 @@ export async function listAccessibleStores(user: User | null): Promise<StoreMeta
 }
 
 export async function loadStoreBundle(storeId: string): Promise<StoreBundle | null> {
+  if (!db) return null;
   const safeId = sanitizeId(storeId, DEFAULT_STORE_ID);
   const storePath = `stores/${safeId}`;
 
@@ -247,7 +257,8 @@ export async function seedDemoStoreToCloud(
   const skus = sanitizeSkus(demo.layout.skus);
   const config = sanitizeConfig(demo.meta.config);
 
-  const storeRef = doc(db, 'stores', safeId);
+  const firestore = requireDb();
+  const storeRef = doc(firestore, 'stores', safeId);
   const existingStore = await getDoc(storeRef).catch(() => null);
 
   try {
@@ -284,7 +295,7 @@ export async function seedDemoStoreToCloud(
   const ownerId = demo.meta.ownerId;
 
   try {
-    await setDoc(doc(db, 'stores', safeId, 'layouts', 'current'), {
+    await setDoc(doc(firestore, 'stores', safeId, 'layouts', 'current'), {
       storeId: safeId,
       ownerId,
       isPublicShare: true,
@@ -299,9 +310,9 @@ export async function seedDemoStoreToCloud(
   }
 
   const byMonth = groupSalesByMonth(demo.sales);
-  const batch = writeBatch(db);
+  const batch = writeBatch(firestore);
   for (const [month, records] of byMonth.entries()) {
-    batch.set(doc(db, 'stores', safeId, 'saleMonths', month), {
+    batch.set(doc(firestore, 'stores', safeId, 'saleMonths', month), {
       storeId: safeId,
       ownerId,
       isPublicShare: true,
@@ -337,6 +348,7 @@ export async function saveStoreSettings(
   meta: StoreMeta,
   updates: { name?: string; description?: string; config?: StoreConfig; isPublicShare?: boolean }
 ): Promise<void> {
+  const firestore = requireDb();
   const safeId = sanitizeId(storeId, DEFAULT_STORE_ID);
   const nextPublic =
     updates.isPublicShare !== undefined ? Boolean(updates.isPublicShare) : meta.isPublicShare;
@@ -345,7 +357,7 @@ export async function saveStoreSettings(
   const nextDesc = String(updates.description ?? meta.description ?? '').slice(0, 300);
 
   try {
-    await updateDoc(doc(db, 'stores', safeId), {
+    await updateDoc(doc(firestore, 'stores', safeId), {
       name: nextName,
       description: nextDesc,
       isPublicShare: nextPublic,
@@ -359,7 +371,7 @@ export async function saveStoreSettings(
   // Keep denormalized isPublicShare in sync on layout & saleMonths
   if (updates.isPublicShare !== undefined && updates.isPublicShare !== meta.isPublicShare) {
     try {
-      await updateDoc(doc(db, 'stores', safeId, 'layouts', 'current'), {
+      await updateDoc(doc(firestore, 'stores', safeId, 'layouts', 'current'), {
         isPublicShare: nextPublic,
         updatedAt: serverTimestamp(),
       });
@@ -369,12 +381,12 @@ export async function saveStoreSettings(
 
     try {
       const salesQuery = query(
-        collection(db, 'stores', safeId, 'saleMonths'),
+        collection(firestore, 'stores', safeId, 'saleMonths'),
         where('ownerId', '==', meta.ownerId)
       );
       const snap = await getDocs(salesQuery);
       if (!snap.empty) {
-        const batch = writeBatch(db);
+        const batch = writeBatch(firestore);
         snap.forEach((d) => {
           batch.update(d.ref, {
             isPublicShare: nextPublic,
@@ -396,6 +408,7 @@ export async function saveLayoutBindings(
   nextCells: Cell[],
   nextSkus: Sku[]
 ): Promise<LayoutSnapshot> {
+  const firestore = requireDb();
   const safeId = sanitizeId(storeId, DEFAULT_STORE_ID);
   const shelves = sanitizeShelves(currentLayout.shelves);
   const cells = sanitizeCells(nextCells);
@@ -403,7 +416,7 @@ export async function saveLayoutBindings(
   const nextVersion = (currentLayout.version || 1) + 1;
 
   try {
-    await updateDoc(doc(db, 'stores', safeId, 'layouts', 'current'), {
+    await updateDoc(doc(firestore, 'stores', safeId, 'layouts', 'current'), {
       isPublicShare: meta.isPublicShare,
       version: nextVersion,
       shelves,
@@ -411,7 +424,7 @@ export async function saveLayoutBindings(
       skus,
       updatedAt: serverTimestamp(),
     });
-    await updateDoc(doc(db, 'stores', safeId), {
+    await updateDoc(doc(firestore, 'stores', safeId), {
       shelfCount: shelves.length,
       cellCount: cells.length,
       updatedAt: serverTimestamp(),
@@ -439,6 +452,7 @@ export async function commitLayoutImport(
   nextCells: Cell[],
   mergedSkus: Sku[]
 ): Promise<{ layout: LayoutSnapshot; batch: ImportBatch }> {
+  const firestore = requireDb();
   const safeId = sanitizeId(storeId, DEFAULT_STORE_ID);
   const batchId = `imp_layout_${Date.now()}`;
   const backupLayoutId = `backup_${batchId}`;
@@ -450,7 +464,7 @@ export async function commitLayoutImport(
 
   // 1. Store private backup of previous layout for instant rollback
   try {
-    await setDoc(doc(db, 'stores', safeId, 'layouts', backupLayoutId), {
+    await setDoc(doc(firestore, 'stores', safeId, 'layouts', backupLayoutId), {
       storeId: safeId,
       ownerId: meta.ownerId,
       isPublicShare: false,
@@ -466,7 +480,7 @@ export async function commitLayoutImport(
 
   // 2. Overwrite active layout and update store counters
   try {
-    await updateDoc(doc(db, 'stores', safeId, 'layouts', 'current'), {
+    await updateDoc(doc(firestore, 'stores', safeId, 'layouts', 'current'), {
       isPublicShare: meta.isPublicShare,
       version: nextVersion,
       shelves,
@@ -474,7 +488,7 @@ export async function commitLayoutImport(
       skus,
       updatedAt: serverTimestamp(),
     });
-    await updateDoc(doc(db, 'stores', safeId), {
+    await updateDoc(doc(firestore, 'stores', safeId), {
       shelfCount: shelves.length,
       cellCount: cells.length,
       updatedAt: serverTimestamp(),
@@ -498,7 +512,7 @@ export async function commitLayoutImport(
   };
 
   try {
-    await setDoc(doc(db, 'stores', safeId, 'imports', batchId), {
+    await setDoc(doc(firestore, 'stores', safeId, 'imports', batchId), {
       ...batchDoc,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -530,6 +544,7 @@ export async function commitSalesImport(
   discoveredSkus: Sku[],
   failedCount: number
 ): Promise<{ sales: SaleRecord[]; skus: Sku[]; batch: ImportBatch }> {
+  const firestore = requireDb();
   const safeId = sanitizeId(storeId, DEFAULT_STORE_ID);
   const batchId = `imp_sales_${Date.now()}`;
 
@@ -548,10 +563,10 @@ export async function commitSalesImport(
   const allMergedSales = Array.from(mergedMap.values());
   const byMonth = groupSalesByMonth(allMergedSales);
 
-  const wb = writeBatch(db);
+  const wb = writeBatch(firestore);
   for (const month of touchedMonths) {
     const records = (byMonth.get(month) ?? []).slice(0, 5000);
-    wb.set(doc(db, 'stores', safeId, 'saleMonths', month), {
+    wb.set(doc(firestore, 'stores', safeId, 'saleMonths', month), {
       storeId: safeId,
       ownerId: meta.ownerId,
       isPublicShare: meta.isPublicShare,
@@ -585,7 +600,7 @@ export async function commitSalesImport(
   const nextSkus = sanitizeSkus(Array.from(skuMap.values()));
   if (skusChanged) {
     try {
-      await updateDoc(doc(db, 'stores', safeId, 'layouts', 'current'), {
+      await updateDoc(doc(firestore, 'stores', safeId, 'layouts', 'current'), {
         skus: nextSkus,
         updatedAt: serverTimestamp(),
       });
@@ -607,7 +622,7 @@ export async function commitSalesImport(
   };
 
   try {
-    await setDoc(doc(db, 'stores', safeId, 'imports', batchId), {
+    await setDoc(doc(firestore, 'stores', safeId, 'imports', batchId), {
       ...batchDoc,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -620,6 +635,7 @@ export async function commitSalesImport(
 }
 
 export async function listImportBatches(storeId: string, ownerId: string): Promise<ImportBatch[]> {
+  if (!db) return [];
   const safeId = sanitizeId(storeId, DEFAULT_STORE_ID);
   const path = `stores/${safeId}/imports`;
   try {
@@ -640,12 +656,13 @@ export async function rollbackImportBatch(
   batchItem: ImportBatch,
   existingSales: SaleRecord[]
 ): Promise<{ restoredLayout?: LayoutSnapshot; remainingSales?: SaleRecord[] }> {
+  const firestore = requireDb();
   const safeId = sanitizeId(storeId, DEFAULT_STORE_ID);
   let restoredLayout: LayoutSnapshot | undefined;
   let remainingSales: SaleRecord[] | undefined;
 
   if (batchItem.type === 'layout' && batchItem.backupLayoutId) {
-    const backupRef = doc(db, 'stores', safeId, 'layouts', batchItem.backupLayoutId);
+    const backupRef = doc(firestore, 'stores', safeId, 'layouts', batchItem.backupLayoutId);
     const backupSnap = await getDoc(backupRef).catch((err) =>
       handleFirestoreError(err, OperationType.GET, `stores/${safeId}/layouts/${batchItem.backupLayoutId}`)
     );
@@ -653,7 +670,7 @@ export async function rollbackImportBatch(
       const data = backupSnap.data() as LayoutSnapshot;
       const nextVersion = (data.version || 1) + 1;
       try {
-        await updateDoc(doc(db, 'stores', safeId, 'layouts', 'current'), {
+        await updateDoc(doc(firestore, 'stores', safeId, 'layouts', 'current'), {
           isPublicShare: meta.isPublicShare,
           version: nextVersion,
           shelves: data.shelves,
@@ -661,7 +678,7 @@ export async function rollbackImportBatch(
           skus: data.skus,
           updatedAt: serverTimestamp(),
         });
-        await updateDoc(doc(db, 'stores', safeId), {
+        await updateDoc(doc(firestore, 'stores', safeId), {
           shelfCount: data.shelves.length,
           cellCount: data.cells.length,
           updatedAt: serverTimestamp(),
@@ -682,9 +699,9 @@ export async function rollbackImportBatch(
       }
     }
     const byMonth = groupSalesByMonth(kept);
-    const wb = writeBatch(db);
+    const wb = writeBatch(firestore);
     for (const month of affectedMonths) {
-      wb.set(doc(db, 'stores', safeId, 'saleMonths', month), {
+      wb.set(doc(firestore, 'stores', safeId, 'saleMonths', month), {
         storeId: safeId,
         ownerId: meta.ownerId,
         isPublicShare: meta.isPublicShare,
@@ -702,7 +719,7 @@ export async function rollbackImportBatch(
   }
 
   try {
-    await updateDoc(doc(db, 'stores', safeId, 'imports', batchItem.batchId), {
+    await updateDoc(doc(firestore, 'stores', safeId, 'imports', batchItem.batchId), {
       status: 'rolled_back',
       updatedAt: serverTimestamp(),
     });

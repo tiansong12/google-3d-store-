@@ -1,18 +1,39 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseOptions } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   signOut as firebaseSignOut,
+  type Auth,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 
-const app = initializeApp(firebaseConfig);
+interface FirebaseAppletConfig extends FirebaseOptions {
+  firestoreDatabaseId?: string;
+}
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+const configModules = import.meta.glob('../../firebase-applet-config.json', {
+  eager: true,
+}) as Record<string, { default?: FirebaseAppletConfig }>;
+
+const firebaseConfig: FirebaseAppletConfig | null =
+  Object.values(configModules)[0]?.default ?? null;
+
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig?.apiKey && firebaseConfig?.projectId
+);
+
+const app = isFirebaseConfigured && firebaseConfig ? initializeApp(firebaseConfig) : null;
+
+export const db: Firestore | null =
+  app && firebaseConfig
+    ? firebaseConfig.firestoreDatabaseId
+      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+      : getFirestore(app)
+    : null;
+
+export const auth: Auth | null = app ? getAuth(app) : null;
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'erictiansong12@gmail.com';
 
@@ -20,11 +41,15 @@ const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export async function signInWithGoogle(): Promise<User> {
+  if (!auth) {
+    throw new Error('当前未配置 Firebase 云端文件，正运行在本地演示模式');
+  }
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
 }
 
 export async function signOutUser(): Promise<void> {
+  if (!auth) return;
   await firebaseSignOut(auth);
 }
 
@@ -62,13 +87,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid ?? null,
-      email: auth.currentUser?.email ?? null,
-      emailVerified: auth.currentUser?.emailVerified ?? null,
-      isAnonymous: auth.currentUser?.isAnonymous ?? null,
-      tenantId: auth.currentUser?.tenantId ?? null,
+      userId: auth?.currentUser?.uid ?? null,
+      email: auth?.currentUser?.email ?? null,
+      emailVerified: auth?.currentUser?.emailVerified ?? null,
+      isAnonymous: auth?.currentUser?.isAnonymous ?? null,
+      tenantId: auth?.currentUser?.tenantId ?? null,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -81,6 +106,7 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (!db) return false;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
@@ -93,4 +119,6 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-void testConnection();
+if (db) {
+  void testConnection();
+}
