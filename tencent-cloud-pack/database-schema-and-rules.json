@@ -1,0 +1,65 @@
+{
+  "_comment": "腾讯云 CloudBase 文档型数据库集合定义、索引与自定义安全规则（与原 Firestore 模型 1:1 对齐）",
+  "collections": [
+    {
+      "name": "stores",
+      "description": "门店主表：存放门店信息、品效阈值/基准配置、公开H5分享开关",
+      "indexes": [
+        { "name": "idx_public_share", "keys": [{ "name": "isPublicShare", "direction": "1" }] },
+        { "name": "idx_owner", "keys": [{ "name": "ownerId", "direction": "1" }] }
+      ],
+      "securityRule": {
+        "read": "doc.isPublicShare == true || (auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin'))",
+        "create": "auth != null && doc.ownerId == auth.uid",
+        "update": "auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin')",
+        "delete": "auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin')"
+      }
+    },
+    {
+      "name": "store_layouts",
+      "description": "货架与缸格快照表：doc._id = '{storeId}__current' 或 '{storeId}__backup_{batchId}'，包含 shelves[] / cells[] / skus[]",
+      "indexes": [
+        { "name": "idx_store_public", "keys": [{ "name": "storeId", "direction": "1" }, { "name": "isPublicShare", "direction": "1" }] },
+        { "name": "idx_store_owner", "keys": [{ "name": "storeId", "direction": "1" }, { "name": "ownerId", "direction": "1" }] }
+      ],
+      "securityRule": {
+        "read": "(doc.layoutKey == 'current' && doc.isPublicShare == true) || (auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin'))",
+        "write": "auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin')"
+      }
+    },
+    {
+      "name": "store_sale_months",
+      "description": "按月分桶销售表：doc._id = '{storeId}__{YYYY-MM}'，单月内含 records[]（日+打秤码+销售额+销量+batchId）",
+      "indexes": [
+        { "name": "idx_store_month", "keys": [{ "name": "storeId", "direction": "1" }, { "name": "month", "direction": "1" }] },
+        { "name": "idx_store_public", "keys": [{ "name": "storeId", "direction": "1" }, { "name": "isPublicShare", "direction": "1" }] }
+      ],
+      "securityRule": {
+        "read": "doc.isPublicShare == true || (auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin'))",
+        "write": "auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin')"
+      }
+    },
+    {
+      "name": "store_imports",
+      "description": "导入批次审计与回滚表（严禁公开只读，仅门店所有者或管理员可读写）",
+      "indexes": [
+        { "name": "idx_store_created", "keys": [{ "name": "storeId", "direction": "1" }, { "name": "createdAt", "direction": "-1" }] }
+      ],
+      "securityRule": {
+        "read": "auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin')",
+        "create": "auth != null && doc.createdBy == auth.uid && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin')",
+        "update": "auth != null && (doc.ownerId == auth.uid || get('database.admins.' + auth.uid).role == 'admin')",
+        "delete": "auth != null && get('database.admins.' + auth.uid).role == 'admin'"
+      }
+    },
+    {
+      "name": "admins",
+      "description": "管理员白名单表：doc._id = '{uid}', { role: 'admin', note: '姓名/企微ID' }，仅控制台或服务端维护",
+      "indexes": [],
+      "securityRule": {
+        "read": "auth != null && doc._id == auth.uid",
+        "write": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "version": "2.0",
+  "envId": "{{YOUR_CLOUDBASE_ENV_ID}}",
+  "$schema": "https://framework-1258016615.tcloudbaseapp.com/schema/latest.json",
+  "functionRoot": "./cloudfunctions",
+  "functions": [
+    {
+      "name": "storeAdminApi",
+      "timeout": 15,
+      "envVariables": {
+        "ADMIN_EMAILS": "{{YOUR_ADMIN_EMAIL}}"
+      },
+      "runtime": "Nodejs18.15",
+      "memorySize": 256,
+      "handler": "index.main"
+    }
+  ],
+  "framework": {
+    "name": "shopinshop-3d-h5",
+    "plugins": {
+      "client": {
+        "use": "@cloudbase/framework-plugin-website",
+        "inputs": {
+          "buildCommand": "npm run build",
+          "outputPath": "dist",
+          "cloudPath": "/"
+        }
+      },
+      "function": {
+        "use": "@cloudbase/framework-plugin-function",
+        "inputs": {
+          "functionRootPath": "cloudfunctions",
+          "functions": [
+            {
+              "name": "storeAdminApi",
+              "runtime": "Nodejs18.15",
+              "handler": "index.main"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

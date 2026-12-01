@@ -1,0 +1,709 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  History,
+  RotateCcw,
+  Settings,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  downloadFailedRowsCsv,
+  downloadLayoutTemplate,
+  downloadSalesTemplate,
+  parseLayoutWorkbook,
+  parseSalesWorkbook,
+  type LayoutImportPreview,
+  type SalesImportPreview,
+} from '../domain/excelParser';
+import type { FileDownloadResult } from '../lib/fileDownload';
+import type { ImportBatch, Sku, StoreConfig, StoreMeta } from '../types/store';
+import { FileDownloadGuideModal } from './FileDownloadGuideModal';
+
+interface DataManageModalProps {
+  open: boolean;
+  storeMeta: StoreMeta;
+  existingSkus: Sku[];
+  categories: string[];
+  importBatches: ImportBatch[];
+  loadingBatches: boolean;
+  isCloudSynced: boolean;
+  onClose: () => void;
+  onCommitLayout: (preview: LayoutImportPreview) => Promise<void>;
+  onCommitSales: (preview: SalesImportPreview) => Promise<void>;
+  onRollbackBatch: (batch: ImportBatch) => Promise<void>;
+  onSaveSettings: (updates: {
+    name: string;
+    description: string;
+    config: StoreConfig;
+  }) => Promise<void>;
+  onResetDemoData: () => Promise<void>;
+  onRefreshBatches: () => Promise<void>;
+}
+
+type TabKey = 'layout' | 'sales' | 'history' | 'settings';
+
+export const DataManageModal: React.FC<DataManageModalProps> = ({
+  open,
+  storeMeta,
+  existingSkus,
+  categories,
+  importBatches,
+  loadingBatches,
+  isCloudSynced,
+  onClose,
+  onCommitLayout,
+  onCommitSales,
+  onRollbackBatch,
+  onSaveSettings,
+  onResetDemoData,
+  onRefreshBatches,
+}) => {
+  const [tab, setTab] = useState<TabKey>('layout');
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [layoutPreview, setLayoutPreview] = useState<LayoutImportPreview | null>(null);
+  const [salesPreview, setSalesPreview] = useState<SalesImportPreview | null>(null);
+  const [downloadGuide, setDownloadGuide] = useState<FileDownloadResult | null>(null);
+
+  const runDownload = async (action: () => Promise<FileDownloadResult>) => {
+    setFeedback(null);
+    try {
+      const result = await action();
+      if (result.status === 'wechat-fallback' || result.status === 'failed') {
+        setDownloadGuide(result);
+      } else if (result.status === 'downloaded' || result.status === 'shared') {
+        setFeedback({ type: 'ok', text: result.message });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: `导出失败：${err instanceof Error ? err.message : '请稍后重试'}`,
+      });
+    }
+  };
+
+  // Settings form state
+  const [storeName, setStoreName] = useState(storeMeta.name);
+  const [storeDesc, setStoreDesc] = useState(storeMeta.description ?? '');
+  const [thresholdPct, setThresholdPct] = useState(Math.round(storeMeta.config.threshold * 100));
+  const [zeroSalesAsRed, setZeroSalesAsRed] = useState(storeMeta.config.zeroSalesAsRed);
+  const [targetInputs, setTargetInputs] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    setStoreName(storeMeta.name);
+    setStoreDesc(storeMeta.description ?? '');
+    setThresholdPct(Math.round(storeMeta.config.threshold * 100));
+    setZeroSalesAsRed(storeMeta.config.zeroSalesAsRed);
+    const map: Record<string, string> = {};
+    for (const c of categories) {
+      const val = storeMeta.config.categoryTargets?.[c];
+      map[c] = val ? String(Math.round(val * 100)) : '';
+    }
+    setTargetInputs(map);
+    setFeedback(null);
+  }, [open, storeMeta, categories]);
+
+  useEffect(() => {
+    if (open && tab === 'history' && isCloudSynced) {
+      void onRefreshBatches();
+    }
+  }, [open, tab, isCloudSynced, onRefreshBatches]);
+
+  if (!open) return null;
+
+  const handleLayoutFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFeedback(null);
+    setBusy(true);
+    try {
+      const preview = await parseLayoutWorkbook(file, existingSkus);
+      setLayoutPreview(preview);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: `解析棚格图失败：${err instanceof Error ? err.message : '文件格式有误'}`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSalesFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setFeedback(null);
+    setBusy(true);
+    try {
+      const preview = await parseSalesWorkbook(file);
+      setSalesPreview(preview);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: `解析销售表失败：${err instanceof Error ? err.message : '文件格式有误'}`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-5">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-slate-200">
+          <h2 className="text-base font-semibold text-slate-900">数据导入与门店管理</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Tabs */}
+        <div className="shrink-0 flex items-center gap-1 px-5 pt-2 border-b border-slate-200 overflow-x-auto">
+          {(
+            [
+              ['layout', '导入棚格图', FileSpreadsheet],
+              ['sales', '导入销售数据', Upload],
+              ['history', '导入记录/回滚', History],
+              ['settings', '门店与口径设置', Settings],
+            ] as [TabKey, string, React.ElementType][]
+          ).map(([key, label, Icon]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => {
+                setTab(key);
+                setFeedback(null);
+              }}
+              className={`relative px-3 py-2.5 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                tab === key ? 'text-[#1D4ED8]' : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+              {tab === key && (
+                <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#1D4ED8]" />
+              )}
+            </button>
+          ))}
+        </div>
+
+        {/* Feedback Banner */}
+        {feedback && (
+          <div
+            className={`mx-5 mt-4 px-3.5 py-2.5 rounded-xl text-xs flex items-center gap-2 border ${
+              feedback.type === 'ok'
+                ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
+                : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+            }`}
+          >
+            {feedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        {/* Content Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4 scrollbar-thin">
+          {/* TAB 1: LAYOUT EXCEL IMPORT */}
+          {tab === 'layout' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                <div className="text-xs text-slate-600 space-y-0.5">
+                  <div className="font-semibold text-slate-900">Excel 棚格图规范</div>
+                  <div>每个 Sheet 自动生成 1 组 3D 货架；单元格填写打秤码；合并单元格自动展开为对应缸数。</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void runDownload(downloadLayoutTemplate)}
+                  className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-[#1D4ED8] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  下载棚格图模板 (.xlsx)
+                </button>
+              </div>
+
+              <label className="block border-2 border-dashed border-slate-300 hover:border-[#1D4ED8] rounded-2xl p-6 text-center cursor-pointer transition-colors bg-[#FAFBFC]">
+                <input
+                  type="file"
+                  accept=".xlsx,.xls"
+                  onChange={handleLayoutFile}
+                  className="hidden"
+                />
+                <FileSpreadsheet className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                <div className="text-sm font-medium text-slate-900">
+                  点击选择棚格图 Excel 文件（.xlsx / .xls）
+                </div>
+                <div className="text-xs text-slate-500 mt-1">
+                  文件将在浏览器端直接解析并展示校验报告，确认无误后再写入云端
+                </div>
+              </label>
+
+              {layoutPreview && (
+                <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-900">
+                      解析预览：{layoutPreview.fileName}
+                    </span>
+                    <span className="text-xs font-mono text-slate-600">
+                      {layoutPreview.shelves.length} 组货架 · {layoutPreview.cells.length} 缸
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="p-2.5 bg-slate-50 rounded-lg">
+                      <div className="text-slate-500">合并区域展开</div>
+                      <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                        {layoutPreview.mergedRegionCount} 处
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 rounded-lg">
+                      <div className="text-slate-500">识别打秤码</div>
+                      <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                        {layoutPreview.discoveredSkuCodes.length} 个
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 rounded-lg">
+                      <div className="text-slate-500">空白缸格</div>
+                      <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                        {layoutPreview.emptyCellCount} 格
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 rounded-lg">
+                      <div className="text-slate-500">未建档新码</div>
+                      <div className="font-mono font-semibold text-[#B45309] mt-0.5">
+                        {layoutPreview.unknownSkuCodes.length} 个
+                      </div>
+                    </div>
+                  </div>
+
+                  {layoutPreview.crossShelfDuplicates.length > 0 && (
+                    <div className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg">
+                      <span className="font-medium text-slate-800">跨货架分布打秤码：</span>
+                      {layoutPreview.crossShelfDuplicates
+                        .slice(0, 6)
+                        .map((d) => `${d.code} (${d.shelves.join('/')})`)
+                        .join('、')}
+                    </div>
+                  )}
+
+                  {layoutPreview.warnings.length > 0 && (
+                    <div className="text-xs text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] p-2.5 rounded-lg space-y-1">
+                      {layoutPreview.warnings.map((w, i) => (
+                        <div key={i}>{w}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setLayoutPreview(null)}
+                      className="min-h-[38px] px-3.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200"
+                    >
+                      放弃
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || layoutPreview.cells.length === 0}
+                      onClick={async () => {
+                        setBusy(true);
+                        setFeedback(null);
+                        try {
+                          await onCommitLayout(layoutPreview);
+                          setLayoutPreview(null);
+                          setFeedback({
+                            type: 'ok',
+                            text: `棚格图已成功写入，3D 货架与 2D 网格已同步更新（已自动保存回滚备份）。`,
+                          });
+                        } catch (err) {
+                          setFeedback({
+                            type: 'err',
+                            text: `提交失败：${err instanceof Error ? err.message : '权限不足'}`,
+                          });
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-40 rounded-lg"
+                    >
+                      {busy ? '写入云端中...' : '确认导入并生成 3D 货架'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: DAILY SALES IMPORT */}
+          {tab === 'sales' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+                <div className="text-xs text-slate-600 space-y-0.5">
+                  <div className="font-semibold text-slate-900">每日销售表规范</div>
+                  <div>支持列名：日期、打秤码、商品名称、品类、销售额、销量（可选）。同日同码重复上传自动覆盖。</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void runDownload(downloadSalesTemplate)}
+                  className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-[#1D4ED8] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  下载销售模板 (.xlsx)
+                </button>
+              </div>
+
+              <label className="block border-2 border-dashed border-slate-300 hover:border-[#1D4ED8] rounded-2xl p-6 text-center cursor-pointer transition-colors bg-[#FAFBFC]">
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleSalesFile}
+                  className="hidden"
+                />
+                <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                <div className="text-sm font-medium text-slate-900">
+                  点击选择每日销售 Excel / CSV 文件
+                </div>
+                <div className="text-xs text-slate-500 mt-1">
+                  自动校验日期与数值格式，异常行支持一键导出 CSV 核查
+                </div>
+              </label>
+
+              {salesPreview && (
+                <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-900">
+                      校验结果：{salesPreview.fileName}
+                    </span>
+                    {salesPreview.dateMin && (
+                      <span className="text-xs font-mono text-slate-500">
+                        {salesPreview.dateMin} ~ {salesPreview.dateMax}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="p-2.5 bg-[#ECFDF5] rounded-lg">
+                      <div className="text-[#047857]">有效销售行</div>
+                      <div className="font-mono font-semibold text-[#047857] mt-0.5">
+                        {salesPreview.records.length} 条
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-slate-50 rounded-lg">
+                      <div className="text-slate-500">带入商品主数据</div>
+                      <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                        {salesPreview.discoveredSkus.length} 个
+                      </div>
+                    </div>
+                    <div className="p-2.5 bg-[#FEF2F2] rounded-lg">
+                      <div className="text-[#B91C1C]">校验失败行</div>
+                      <div className="font-mono font-semibold text-[#B91C1C] mt-0.5">
+                        {salesPreview.errors.length} 条
+                      </div>
+                    </div>
+                  </div>
+
+                  {salesPreview.errors.length > 0 && (
+                    <div className="flex items-center justify-between p-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded-lg text-xs text-[#B91C1C]">
+                      <span>
+                        发现 {salesPreview.errors.length} 条格式异常（如：{salesPreview.errors[0].reason}）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runDownload(() => downloadFailedRowsCsv(salesPreview.errors))
+                        }
+                        className="font-medium underline ml-2 whitespace-nowrap cursor-pointer"
+                      >
+                        下载失败明细 CSV
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSalesPreview(null)}
+                      className="min-h-[38px] px-3.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg hover:bg-slate-200"
+                    >
+                      放弃
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || salesPreview.records.length === 0}
+                      onClick={async () => {
+                        setBusy(true);
+                        setFeedback(null);
+                        try {
+                          await onCommitSales(salesPreview);
+                          setSalesPreview(null);
+                          setFeedback({
+                            type: 'ok',
+                            text: `销售数据已导入并覆盖同日同码记录，热力图已实时刷新。`,
+                          });
+                        } catch (err) {
+                          setFeedback({
+                            type: 'err',
+                            text: `导入失败：${err instanceof Error ? err.message : '权限不足'}`,
+                          });
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-40 rounded-lg"
+                    >
+                      {busy ? '导入中...' : `确认导入 ${salesPreview.records.length} 条记录`}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: IMPORT HISTORY & ROLLBACK */}
+          {tab === 'history' && (
+            <div className="space-y-3">
+              {!isCloudSynced ? (
+                <div className="text-xs text-slate-500 py-8 text-center">
+                  请先在“门店与口径设置”或“分享 H5”中将当前门店初始化至云端，即可记录导入批次并支持一键回滚。
+                </div>
+              ) : loadingBatches ? (
+                <div className="text-xs text-slate-500 py-8 text-center">加载导入记录中...</div>
+              ) : importBatches.length === 0 ? (
+                <div className="text-xs text-slate-500 py-8 text-center">暂无导入历史批次</div>
+              ) : (
+                <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+                  {importBatches.map((b) => (
+                    <div
+                      key={b.batchId}
+                      className="p-3.5 flex items-center justify-between gap-3 bg-white"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-semibold text-slate-900 truncate">
+                            {b.fileName}
+                          </span>
+                          <span className="text-slate-500">
+                            {b.type === 'layout' ? '棚格图' : '销售数据'}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono text-slate-500">
+                          {b.batchId} · {b.rowCount} 条
+                          {b.failedCount > 0 ? ` · 失败 ${b.failedCount} 条` : ''}
+                          {' · '}
+                          {b.status === 'rolled_back' ? '已回滚' : '生效中'}
+                        </div>
+                      </div>
+
+                      {b.status === 'active' ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            setFeedback(null);
+                            try {
+                              await onRollbackBatch(b);
+                              setFeedback({ type: 'ok', text: `批次 ${b.fileName} 已回滚。` });
+                            } catch (err) {
+                              setFeedback({
+                                type: 'err',
+                                text: `回滚失败：${err instanceof Error ? err.message : '操作受限'}`,
+                              });
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className="min-h-[34px] px-3 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] hover:bg-[#FEE2E2] rounded-lg flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          回滚
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-400 shrink-0">已回滚</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: STORE & CONFIG SETTINGS */}
+          {tab === 'settings' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="text-xs text-slate-600 flex flex-col gap-1">
+                  <span className="font-medium text-slate-800">门店名称</span>
+                  <input
+                    type="text"
+                    value={storeName}
+                    maxLength={80}
+                    onChange={(e) => setStoreName(e.target.value)}
+                    className="h-10 px-3 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                </label>
+                <label className="text-xs text-slate-600 flex flex-col gap-1">
+                  <span className="font-medium text-slate-800">默认红黄绿阈值（±%）</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={80}
+                    value={thresholdPct}
+                    onChange={(e) => setThresholdPct(Number(e.target.value))}
+                    className="h-10 px-3 font-mono border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                </label>
+              </div>
+
+              <label className="text-xs text-slate-600 flex flex-col gap-1">
+                <span className="font-medium text-slate-800">门店说明</span>
+                <input
+                  type="text"
+                  value={storeDesc}
+                  maxLength={200}
+                  onChange={(e) => setStoreDesc(e.target.value)}
+                  className="h-10 px-3 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-[#1D4ED8]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">有缸无销售标红</div>
+                  <div className="text-[11px] text-slate-500">
+                    开启后，有陈列缸位但区间销售额为 0 的商品指数记为 0.00 并标红；关闭则标灰
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={zeroSalesAsRed}
+                  onChange={(e) => setZeroSalesAsRed(e.target.checked)}
+                  className="w-4 h-4 accent-[#1D4ED8]"
+                />
+              </label>
+
+              {categories.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-slate-800">
+                    手工指定品类目标占比（可选，留空按实际缸数面积占比计算）
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {categories.map((cat) => (
+                      <label
+                        key={cat}
+                        className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex flex-col gap-1"
+                      >
+                        <span className="font-medium text-slate-800 truncate">{cat}</span>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            placeholder="自动"
+                            value={targetInputs[cat] ?? ''}
+                            onChange={(e) =>
+                              setTargetInputs((prev) => ({ ...prev, [cat]: e.target.value }))
+                            }
+                            className="w-full h-8 px-2 font-mono text-xs bg-white border border-slate-200 rounded-lg"
+                          />
+                          <span className="text-[11px] text-slate-400">%</span>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setFeedback(null);
+                    try {
+                      await onResetDemoData();
+                      setFeedback({
+                        type: 'ok',
+                        text: '已载入完整 4 品类 100 缸标准示例数据并同步至云端。',
+                      });
+                    } catch (err) {
+                      setFeedback({
+                        type: 'err',
+                        text: `载入失败：${err instanceof Error ? err.message : '操作受限'}`,
+                      });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="min-h-[38px] px-3.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                >
+                  一键载入/重置 100 缸示例数据
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setFeedback(null);
+                    try {
+                      const categoryTargets: Record<string, number> = {};
+                      for (const [k, raw] of Object.entries(targetInputs)) {
+                        const num = Number(raw);
+                        if (raw.trim() !== '' && Number.isFinite(num) && num > 0 && num <= 100) {
+                          categoryTargets[k] = Number((num / 100).toFixed(4));
+                        }
+                      }
+                      await onSaveSettings({
+                        name: storeName.trim() || storeMeta.name,
+                        description: storeDesc.trim(),
+                        config: {
+                          ...storeMeta.config,
+                          threshold: Math.max(0.05, Math.min(0.8, thresholdPct / 100)),
+                          zeroSalesAsRed,
+                          categoryTargets,
+                        },
+                      });
+                      setFeedback({ type: 'ok', text: '门店与品效口径配置已保存。' });
+                    } catch (err) {
+                      setFeedback({
+                        type: 'err',
+                        text: `保存失败：${err instanceof Error ? err.message : '权限不足'}`,
+                      });
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="min-h-[38px] px-4 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors"
+                >
+                  {busy ? '保存中...' : '保存配置'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <FileDownloadGuideModal
+        result={downloadGuide}
+        onClose={() => setDownloadGuide(null)}
+      />
+    </div>
+  );
+};

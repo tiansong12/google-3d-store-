@@ -1,0 +1,327 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMonthId(id) {
+      return id is string && id.size() == 7 && id.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'erictiansong12@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(ownerId) {
+      return isVerified() && request.auth.uid == ownerId;
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidStoreConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['threshold', 'baseMode', 'zeroSalesAsRed'])
+        && cfg.keys().hasOnly(['threshold', 'baseMode', 'zeroSalesAsRed', 'categoryTargets'])
+        && cfg.threshold is number && cfg.threshold >= 0.01 && cfg.threshold <= 0.9
+        && cfg.baseMode in ['all', 'category']
+        && cfg.zeroSalesAsRed is bool
+        && (!('categoryTargets' in cfg) || cfg.categoryTargets is map);
+    }
+
+    function isValidStore(data, storeId) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'isPublicShare', 'config', 'shelfCount', 'cellCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'ownerId', 'isPublicShare', 'config', 'shelfCount', 'cellCount', 'createdAt', 'updatedAt'])
+        && data.id == storeId
+        && isValidId(data.id) && data.id.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && isValidId(data.ownerId)
+        && data.isPublicShare is bool
+        && isValidStoreConfig(data.config)
+        && data.shelfCount is number && data.shelfCount >= 0 && data.shelfCount <= 100
+        && data.cellCount is number && data.cellCount >= 0 && data.cellCount <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLayoutSnapshot(data, storeId) {
+      return data.keys().hasAll(['storeId', 'ownerId', 'isPublicShare', 'version', 'shelves', 'cells', 'skus', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'ownerId', 'isPublicShare', 'version', 'shelves', 'cells', 'skus', 'updatedAt'])
+        && data.storeId == storeId
+        && isValidId(data.storeId) && data.storeId.size() <= 64
+        && isValidId(data.ownerId)
+        && data.isPublicShare is bool
+        && data.version is number && data.version >= 1 && data.version <= 100000
+        && data.shelves is list && data.shelves.size() <= 30
+        && (data.shelves.size() == 0 || data.shelves[0] is map)
+        && data.cells is list && data.cells.size() <= 600
+        && (data.cells.size() == 0 || data.cells[0] is map)
+        && data.skus is list && data.skus.size() <= 500
+        && (data.skus.size() == 0 || data.skus[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSaleMonthBucket(data, storeId, monthId) {
+      return data.keys().hasAll(['storeId', 'ownerId', 'isPublicShare', 'month', 'records', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'ownerId', 'isPublicShare', 'month', 'records', 'updatedAt'])
+        && data.storeId == storeId
+        && isValidId(data.storeId) && data.storeId.size() <= 64
+        && isValidId(data.ownerId)
+        && data.isPublicShare is bool
+        && data.month == monthId
+        && isValidMonthId(data.month)
+        && data.records is list && data.records.size() <= 5000
+        && (data.records.size() == 0 || data.records[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidImportBatch(data, storeId, importId) {
+      return data.keys().hasAll(['batchId', 'storeId', 'ownerId', 'type', 'fileName', 'rowCount', 'failedCount', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['batchId', 'storeId', 'ownerId', 'type', 'fileName', 'rowCount', 'failedCount', 'status', 'backupLayoutId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.batchId == importId
+        && isValidId(data.batchId) && data.batchId.size() <= 64
+        && data.storeId == storeId
+        && isValidId(data.storeId) && data.storeId.size() <= 64
+        && isValidId(data.ownerId)
+        && data.type in ['layout', 'sales']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.rowCount is number && data.rowCount >= 0 && data.rowCount <= 50000
+        && data.failedCount is number && data.failedCount >= 0 && data.failedCount <= 50000
+        && data.status in ['active', 'rolled_back']
+        && (!('backupLayoutId' in data) || (data.backupLayoutId is string && data.backupLayoutId.size() <= 80))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Trusted Admin Registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isBootstrappedAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // Stores Collection
+    match /stores/{storeId} {
+      allow get: if isValidId(storeId) && (
+        resource == null
+        || existing().isPublicShare == true
+        || isOwner(existing().ownerId)
+        || isAdmin()
+      );
+
+      allow list: if resource.data.isPublicShare == true
+        || isBootstrappedAdmin()
+        || (isVerified() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(storeId)
+        && isValidStore(incoming(), storeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().ownerId == request.auth.uid || isAdmin());
+
+      allow update: if isVerified()
+        && isValidId(storeId)
+        && isValidStore(incoming(), storeId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().ownerId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'isPublicShare', 'config', 'shelfCount', 'cellCount', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(storeId)
+        && (isOwner(existing().ownerId) || isAdmin());
+
+      // Layouts Subcollection
+      match /layouts/{layoutId} {
+        function parentStore() {
+          return get(/databases/$(database)/documents/stores/$(storeId)).data;
+        }
+
+        function parentStoreExists() {
+          return exists(/databases/$(database)/documents/stores/$(storeId));
+        }
+
+        allow get: if isValidId(storeId) && isValidId(layoutId)
+          && parentStoreExists()
+          && (
+            (layoutId == 'current' && parentStore().isPublicShare == true)
+            || isOwner(parentStore().ownerId)
+            || isAdmin()
+          );
+
+        allow list: if resource.data.isPublicShare == true
+          || isBootstrappedAdmin()
+          || (isVerified() && resource.data.ownerId == request.auth.uid);
+
+        allow create: if isVerified()
+          && isValidId(storeId) && isValidId(layoutId)
+          && isValidLayoutSnapshot(incoming(), storeId)
+          && incoming().updatedAt == request.time
+          && parentStoreExists()
+          && incoming().ownerId == parentStore().ownerId
+          && (isOwner(parentStore().ownerId) || isAdmin());
+
+        allow update: if isVerified()
+          && isValidId(storeId) && isValidId(layoutId)
+          && isValidLayoutSnapshot(incoming(), storeId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().storeId == existing().storeId
+          && incoming().updatedAt == request.time
+          && parentStoreExists()
+          && (
+            isAdmin()
+            || (
+              isOwner(parentStore().ownerId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isPublicShare', 'version', 'shelves', 'cells', 'skus', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified()
+          && isValidId(storeId) && isValidId(layoutId)
+          && parentStoreExists()
+          && (isOwner(parentStore().ownerId) || isAdmin());
+      }
+
+      // Monthly Sales Buckets Subcollection
+      match /saleMonths/{monthId} {
+        function parentStore() {
+          return get(/databases/$(database)/documents/stores/$(storeId)).data;
+        }
+
+        function parentStoreExists() {
+          return exists(/databases/$(database)/documents/stores/$(storeId));
+        }
+
+        allow get: if isValidId(storeId) && isValidMonthId(monthId)
+          && parentStoreExists()
+          && (
+            parentStore().isPublicShare == true
+            || isOwner(parentStore().ownerId)
+            || isAdmin()
+          );
+
+        allow list: if resource.data.isPublicShare == true
+          || isBootstrappedAdmin()
+          || (isVerified() && resource.data.ownerId == request.auth.uid);
+
+        allow create: if isVerified()
+          && isValidId(storeId) && isValidMonthId(monthId)
+          && isValidSaleMonthBucket(incoming(), storeId, monthId)
+          && incoming().updatedAt == request.time
+          && parentStoreExists()
+          && incoming().ownerId == parentStore().ownerId
+          && (isOwner(parentStore().ownerId) || isAdmin());
+
+        allow update: if isVerified()
+          && isValidId(storeId) && isValidMonthId(monthId)
+          && isValidSaleMonthBucket(incoming(), storeId, monthId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().storeId == existing().storeId
+          && incoming().month == existing().month
+          && incoming().updatedAt == request.time
+          && parentStoreExists()
+          && (
+            isAdmin()
+            || (
+              isOwner(parentStore().ownerId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isPublicShare', 'records', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isVerified()
+          && isValidId(storeId) && isValidMonthId(monthId)
+          && parentStoreExists()
+          && (isOwner(parentStore().ownerId) || isAdmin());
+      }
+
+      // Import Audit Log Subcollection
+      match /imports/{importId} {
+        function parentStore() {
+          return get(/databases/$(database)/documents/stores/$(storeId)).data;
+        }
+
+        function parentStoreExists() {
+          return exists(/databases/$(database)/documents/stores/$(storeId));
+        }
+
+        allow get: if isVerified()
+          && isValidId(storeId) && isValidId(importId)
+          && parentStoreExists()
+          && (isOwner(parentStore().ownerId) || isAdmin());
+
+        allow list: if isBootstrappedAdmin()
+          || (isVerified() && resource.data.ownerId == request.auth.uid);
+
+        allow create: if isVerified()
+          && isValidId(storeId) && isValidId(importId)
+          && isValidImportBatch(incoming(), storeId, importId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentStoreExists()
+          && incoming().ownerId == parentStore().ownerId
+          && (isOwner(parentStore().ownerId) || isAdmin());
+
+        allow update: if isVerified()
+          && isValidId(storeId) && isValidId(importId)
+          && isValidImportBatch(incoming(), storeId, importId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().storeId == existing().storeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentStoreExists()
+          && (
+            isAdmin()
+            || (
+              isOwner(parentStore().ownerId)
+              && existing().status == 'active'
+              && incoming().status == 'rolled_back'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(storeId) && isValidId(importId);
+      }
+    }
+  }
+}

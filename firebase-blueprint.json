@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "Store": {
+      "title": "Store",
+      "description": "A retail shop-in-shop store containing display layout configuration and sharing controls.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublicShare": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "object",
+          "description": "Efficiency index thresholds, benchmark mode, and category target settings."
+        },
+        "shelfCount": {
+          "type": "number"
+        },
+        "cellCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "ownerId",
+        "isPublicShare",
+        "config",
+        "shelfCount",
+        "cellCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LayoutSnapshot": {
+      "title": "LayoutSnapshot",
+      "description": "Active or backup 2D/3D shelf geometry, bin cells, and SKU catalog for a store.",
+      "type": "object",
+      "properties": {
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublicShare": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "number"
+        },
+        "shelves": {
+          "type": "array",
+          "description": "Array of shelf geometry and position records (max 30)."
+        },
+        "cells": {
+          "type": "array",
+          "description": "Array of bin cell records linking 2D row/col and 3D x/y/z coordinates to skuCode (max 600)."
+        },
+        "skus": {
+          "type": "array",
+          "description": "Array of SKU master data records (max 500)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "storeId",
+        "ownerId",
+        "isPublicShare",
+        "version",
+        "shelves",
+        "cells",
+        "skus",
+        "updatedAt"
+      ]
+    },
+    "SaleMonthBucket": {
+      "title": "SaleMonthBucket",
+      "description": "Monthly bucket of daily SKU sales records for fast client-side range calculation.",
+      "type": "object",
+      "properties": {
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isPublicShare": {
+          "type": "boolean"
+        },
+        "month": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "records": {
+          "type": "array",
+          "description": "Daily sales records for the month (max 5000)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "storeId",
+        "ownerId",
+        "isPublicShare",
+        "month",
+        "records",
+        "updatedAt"
+      ]
+    },
+    "ImportBatch": {
+      "title": "ImportBatch",
+      "description": "Audit log of layout and sales Excel/CSV imports supporting rollback.",
+      "type": "object",
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["layout", "sales"]
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "rowCount": {
+          "type": "number"
+        },
+        "failedCount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "rolled_back"]
+        },
+        "backupLayoutId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "batchId",
+        "storeId",
+        "ownerId",
+        "type",
+        "fileName",
+        "rowCount",
+        "failedCount",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Admin role marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Store metadata, efficiency configuration, and public H5 share flag."
+    },
+    "/stores/{storeId}/layouts/{layoutId}": {
+      "schema": { "$ref": "#/entities/LayoutSnapshot" },
+      "description": "Current and backup layout documents containing shelves, cells, and SKUs."
+    },
+    "/stores/{storeId}/saleMonths/{monthId}": {
+      "schema": { "$ref": "#/entities/SaleMonthBucket" },
+      "description": "Monthly daily sales buckets keyed by YYYY-MM."
+    },
+    "/stores/{storeId}/imports/{importId}": {
+      "schema": { "$ref": "#/entities/ImportBatch" },
+      "description": "Import batch audit history and rollback status."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Trusted admin UID registry."
+    }
+  }
+}

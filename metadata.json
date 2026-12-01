@@ -1,0 +1,6 @@
+{
+  "name": "店中店3D陈列品效系统",
+  "description": "面向零售店中店的3D立体货架陈列与品效热力分析系统，支持2D/3D无缝切换、Excel棚格与销售导入及手机H5一键只读分享。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
