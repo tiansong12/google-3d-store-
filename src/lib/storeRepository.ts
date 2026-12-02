@@ -146,7 +146,7 @@ function groupSalesByMonth(records: SaleRecord[]): Map<string, SaleRecord[]> {
 
 export async function checkIsUserAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email === BOOTSTRAPPED_ADMIN_EMAIL) return true;
+  if (BOOTSTRAPPED_ADMIN_EMAIL && user.email === BOOTSTRAPPED_ADMIN_EMAIL) return true;
   if (!db) return false;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));

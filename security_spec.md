@@ -4,7 +4,7 @@
 1. **Store Ownership & Public Share Gate**: Every `/stores/{storeId}` document has an immutable `ownerId` matching the creator's UID and an immutable `createdAt == request.time`. Unauthenticated H5 viewers may only `get` or `list` stores and subcollection snapshots explicitly marked `isPublicShare == true`.
 2. **Master Gate on Subcollections**: `/stores/{storeId}/layouts/{layoutId}`, `/stores/{storeId}/saleMonths/{monthId}`, and `/stores/{storeId}/imports/{importId}` verify parent store existence and ownership/admin role via `get()` on `get`/`create`/`update`/`delete`.
 3. **Private Import Audit Logs**: `/stores/{storeId}/imports/{importId}` is strictly owner/admin only and never publicly readable. Once `status` reaches terminal `'rolled_back'`, non-admin updates are blocked.
-4. **Admin Isolation**: `/admins/{uid}` is never writable from client SDKs; bootstrapped admin (`erictiansong12@gmail.com`) requires `email_verified == true`.
+4. **Admin Isolation**: `/admins/{uid}` is never writable from client SDKs; admin privileges are granted only via `/admins/{uid}` with `email_verified == true`.
 5. **Bounded Arrays & Strict Schemas**: All strings enforce `.size()` limits, all document IDs enforce `^[a-zA-Z0-9_\-]+$`, and all arrays (`shelves <= 30`, `cells <= 600`, `skus <= 500`, `records <= 5000`) enforce strict size caps and element type checks.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)

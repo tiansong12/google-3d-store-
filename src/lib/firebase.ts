@@ -35,7 +35,8 @@ export const db: Firestore | null =
 
 export const auth: Auth | null = app ? getAuth(app) : null;
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'erictiansong12@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL: string =
+  (import.meta.env.VITE_ADMIN_EMAIL as string | undefined)?.trim() || '';
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

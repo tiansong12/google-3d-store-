@@ -33,7 +33,8 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'erictiansong12@gmail.com';
+      // Configure admin UIDs via the /admins/{uid} collection in Firestore Console
+      return false;
     }
 
     function isAdmin() {
