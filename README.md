@@ -1,204 +1,346 @@
-# 店中店 3D 陈列品效分析与 H5 分享系统
+# 店中店 3D 陈列品效分析与空间建模系统
 
-> **致拉取本仓库重建的腾讯云 Agent / 开发工程师**：
-> 本仓库前端核心（**Three.js 3D 店中店沙盘、2D 合并缸格图、品效计算引擎、Excel/CSV 解析与模板、手机 H5 分享页**）均已完整实现并通过编译验证，且**与云厂商完全解耦**。
+> **致接手 / 复刻本项目的同事（及腾讯云部署工程师）**：
+> 本项目是一套面向零售店中店/散称陈列业务的 **「门店空间 2D/3D 建模 + 商品绑缸 + 销售品效 3D 热力诊断 + 手机微信 H5 分享」** 一体化系统。
 >
-> 本仓库当前示例运行在 Firebase 上；**你在腾讯云重建时，只需重写唯一的数据与认证适配层（2 个文件），对接你自己的数据库（腾讯云 CloudBase 文档库 或 MySQL/PostgreSQL）与登录体系即可，严禁破坏或重写上层 3D/2D 与计算逻辑。**
+> 当前演示仓库运行在 **React 19 + Vite + Three.js + Express (Node.js)** 上，数据层默认使用本地缓存 + 轻量文件接口（并残留早期 Firebase 适配示例）。**所有核心前端能力（3D 沙盘、2D 坐标画布、不规则户型拼块、品效引擎、Excel 解析、H5 分享）均与云厂商解耦，可直接 100% 复用**；你在腾讯云落地时，只需按本文档替换 **数据库、对象存储（COS）、登录鉴权、以及 AI 图像识别大模型接口** 即可快速上线。
+>
+> ⚠️ **特别提醒（关于 AI 图像识别 API）**：当前演示环境绑定的是原作者个人的 Google Gemini API（通过运行环境密钥注入，**不会**随代码提交到 GitHub）。你拉取仓库复刻后，**不会自带 AI 识图额度**；若要启用「上传平面图 / 3ds Max 效果图 → AI 自动识别货架布局」能力，**必须自行绑定你自己的 API Key，或将 `server.ts` 中的 `/api/layout/infer` 改接为国内视觉大模型（如腾讯混元视觉 / 通义千问 VL / 豆包视觉）**。详见下方 **[4.4 AI 图像识别功能改造与自行绑定 API 指南](#44-ai-图像识别功能改造与自行绑定-api-指南核心必看)**。
 
 ---
 
-## 一、快速定位：哪些代码原样保留，哪些必须重写
+## 一、快速上手：本地启动与内置演示数据
 
-```
-┌───────────────────────────────────────────────────────────────────────────┐
-│ ✅ 100% 原样保留（零云厂商依赖，严禁删减功能）                              │
-├───────────────────────────────────────────────────────────────────────────┤
-│ src/components/StoreScene3D.tsx      Three.js 多货架 3D 沙盘与点击聚焦     │
-│ src/components/ShelfPlanogram2D.tsx  2D 平面缸格图（同码合并边框+批量选）  │
-│ src/components/AnalyticsPanel.tsx    筛选条 · 品类汇总 · SKU升序排行       │
-│ src/components/BinDetailDrawer.tsx   缸格详情卡 + 管理员批量绑定编辑栏     │
-│ src/components/DataManageModal.tsx   棚格/销售导入弹窗 · 回滚 · 口径设置   │
-│ src/components/ShareH5Modal.tsx      手机 H5 分享链接 + 矢量二维码         │
-│ src/domain/efficiency.ts             品效纯函数引擎（全场/品类内/红黄绿）   │
-│ src/domain/excelParser.ts            SheetJS Excel 合并单元格展开与校验    │
-│ src/domain/demoData.ts               4品类 100缸 30天完整示例数据          │
-│ src/types/store.ts                   全局 TypeScript 数据契约              │
-├───────────────────────────────────────────────────────────────────────────┤
-│ 🔁 唯一需要按你的腾讯云数据库重写的文件（共 2 个）                           │
-├───────────────────────────────────────────────────────────────────────────┤
-│ src/lib/firebase.ts                  → 替换为你的 Auth + DB 客户端初始化   │
-│ src/lib/storeRepository.ts           → 替换为你的数据库读写实现（11个接口）│
-│                                        （若需自建后端 API，此处改为 fetch） │
-├───────────────────────────────────────────────────────────────────────────┤
-│ 🧹 迁移完成后可删除的 Firebase 残留文件                                     │
-├───────────────────────────────────────────────────────────────────────────┤
-│ firebase-applet-config.json / firebase-blueprint.json / firestore.rules   │
-│ （并在 package.json 中卸载 firebase 依赖）                                  │
-└───────────────────────────────────────────────────────────────────────────┘
+### 1.1 启动命令
+
+```bash
+# 1. 安装依赖（Node.js >= 20）
+npm install
+
+# 2. 复制环境变量模板（仅使用 AI 识图功能时需填 Key，不填也可完整运行 2D/3D 与品效）
+cp .env.example .env
+
+# 3. 本地开发启动（Express + Vite 中间件统一监听 3000 端口）
+npm run dev
+
+# 4. 类型校验与生产构建
+npm run lint
+npm run build
+NODE_ENV=production npm start
 ```
 
-> 参考实现已内置在 `tencent-cloud-pack/` 目录中（含 CloudBase 安全规则、客户端适配模板与云函数模板）。
+### 1.2 内置 4 套差异化样板门店（开箱即看效果）
 
----
+首次打开自动加载 4 套不同尺寸、不同户型的演示门店，均已预置商品绑缸与 30 天模拟销售数据（含红/黄/绿三档品效对比）：
 
-## 二、数据库重写规范（兼容 CloudBase 文档库 & MySQL / PostgreSQL）
-
-无论你选用 **腾讯云 CloudBase 文档数据库**，还是 **MySQL / PostgreSQL + 后端 API（Express/SCF）**，都必须严格覆盖以下 **5 张核心表 / 集合**：
-
-### 2.1 实体关系总览
-
-```
-┌──────────────────┐       1 : N       ┌─────────────────────────────────┐
-│ stores (门店主表) │──────────────────▶│ store_layouts (货架/缸格/SKU快照)│
-│ • id (PK)        │                   │ • current (当前生效布局)         │
-│ • name           │                   │ • backup_{batchId} (回滚备份)    │
-│ • ownerId        │                   └─────────────────────────────────┘
-│ • isPublicShare  │       1 : N       ┌─────────────────────────────────┐
-│ • config (JSON)  │──────────────────▶│ store_sales (每日打秤码销售)     │
-└──────────────────┘                   │ • 唯一键: storeId + date + code │
-         │                             │ • 同日同码重复导入必须覆盖更新   │
-         │ 1 : N                       └─────────────────────────────────┘
-         ▼                             ┌─────────────────────────────────┐
-┌──────────────────┐                   │ admins (管理员白名单，严禁前端写) │
-│ store_imports    │                   │ • uid (PK) / role='admin'       │
-│ • 棚格/销售导入日志│                   └─────────────────────────────────┘
-│ • active/回滚态  │
-└──────────────────┘
-```
-
-### 2.2 五大核心表字段与索引契约
-
-#### 1. `stores`（门店主表）
-| 字段 | 类型 | 必填 | 约束 / 说明 |
+| 门店编号 | 门店名称 | 尺寸（宽×深） | 户型与货架看点 |
 |---|---|---|---|
-| `id` | string (≤64) | 是 | 主键，`^[a-zA-Z0-9_\-]+$`（默认示例：`flagship-shopinshop-01`） |
-| `name` | string (1..80) | 是 | 门店名称，显示在顶部导航与 3D 后墙招牌 |
-| `description` | string (≤300) | 否 | 门店备注说明 |
-| `ownerId` | string (≤128) | 是 | 创建者/负责人 UID，**创建后不可篡改** |
-| `isPublicShare` | boolean | 是 | **核心分享开关**：`true` 允许手机端免登录只读访问；`false` 仅管理员/所有者可见 |
-| `config` | JSON Object | 是 | `{ threshold: 0.2, baseMode: "all"\|"category", zeroSalesAsRed: true, categoryTargets: {} }` |
-| `shelfCount` / `cellCount` | int | 是 | 当前货架数与缸格总数 |
-| `createdAt` / `updatedAt` | timestamp | 是 | **必须由服务端/数据库生成时间**，禁止信任前端传入时间 |
+| `MD-001` | 零食工坊 · 旗舰中心大店 | `15.0m × 10.5m` | 3 组后墙直排架 + 宽过道双排中岛 + 入口弧形端头 + 双立柱 |
+| `MD-002` | 万象城 · 中庭圆岛体验店 | `13.0m × 10.0m` | 360° 中心大圆岛 + 左右对称 180° 弧形翼柜 + 弧形外扩迎宾前厅 |
+| `MD-003` | 社区街铺 · L型不规则转角店 | `9.6m × 7.6m` | 右下角梯井/电梯**缺角禁摆区**（不规则 L 型底图）+ 迷你圆形岛台 |
+| `MD-004` | 地铁口 · 迷你快闪精选亭 | `6.4m × 5.2m` | 紧凑通勤小店 + 右侧**地面扩展方块** + 180° 入口弧形冲动柜 |
 
-#### 2. `store_layouts`（货架 + 缸格 + SKU 快照表）
-- 文档型库（CloudBase）：以 `{storeId}__current` 存当前布局，`{storeId}__backup_{batchId}` 存历史备份；
-- 关系型库（MySQL/PG）：可拆为 `shelves`、`cells`、`skus` 三表，或在快照表用 `JSONB` 存整店布局（单店 100~600 缸仅 ~40KB，整存整取首屏只需 1 次查询，且天然支持原子回滚！）。
+---
 
-核心 JSON 字段结构（严格对齐 `src/types/store.ts`）：
-- `shelves[]`（≤30 组）：`{ shelfId, name, zone, type('wall'|'island'|'endcap'), rows, cols, posX, posY, posZ, rotationY, binWidth, binHeight, binDepth }`
-- `cells[]`（≤600 缸）：`{ cellId, shelfId, row, col, x, y, z, w, h, d, skuCode }` —— **2D/3D 唯一真相来源**
-- `skus[]`（≤500 个）：`{ code, name, category, unitPrice? }`
-- `isPublicShare`：仅 `current` 跟随门店公开开关；**所有 `backup_*` 快照强制 `isPublicShare = false`**。
+## 二、核心主业务流程（必读）
 
-#### 3. `store_sales`（每日销售数据）
-- **核心唯一约束**：`(storeId, date, code)` 唯一；重复导入同一天同一个打秤码时，**以后导入的记录覆盖旧值**。
-- 字段：`storeId`、`date` (`YYYY-MM-DD`)、`code` (打秤码)、`amount` (非负数值，销售额)、`qty` (可选，销量)、`batchId` (关联导入批次，用于一键回滚)。
-- 存储建议：
-  - **文档型库**：按月分桶存 `store_sale_months/{storeId}__{YYYY-MM}`（`records[]` 数组），1 年 ≤ 12 篇文档，读取极省钱；
-  - **关系型库**：建 `store_sales` 表，建联合唯一索引 `UNIQUE(store_id, sale_date, sku_code)` 和查询索引 `INDEX(store_id, batch_id)`。
+系统分为两大顶部工作区：**「3D 陈列品效工作台」** 与 **「门店底图与 3D 建模」**，完整业务闭环如下：
 
-#### 4. `store_imports`（导入审计与回滚表 — 严禁公开！）
-| 字段 | 类型 | 说明 |
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 1. 建店建档（门店管理台 · 一店一底图）                                         │
+│    独立弹窗「新建门店」→ 强制校验唯一「门店编号 + 门店名称」→ 选初始尺寸与户型   │
+└──────────────────────────────────────┬───────────────────────────────────────┘
+                                       ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 2. 2D/3D 门店空间与货架建模（门店建模工作台）                                  │
+│    • 方式 A：2D 坐标画布直接输入长宽（3~60m）或拖四边墙体 + 拼装不规则户型方块  │
+│    • 方式 B：上传 CAD / 3ds Max 效果图叠图校准，或调用 AI 识图一键生成货架骨架  │
+│    • 方式 C：叠加 3ds Max 导出的 .glb/.gltf 3D 店铺外壳底模                    │
+│    • 摆放直排 / 360°圆形中岛 / 180°弧形端头货架，支持 90° 横竖快转与方向微调   │
+│    • 保存覆盖保护：每店唯一 1 张底图；若该店已绑定商品，修改覆写底图时强提醒拦截│
+└──────────────────────────────────────┬───────────────────────────────────────┘
+                                       ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 3. 商品绑缸 & 每日销售导入（数据管理弹窗 / 缸格详情抽屉）                       │
+│    • 核心唯一业务锚点：Cell.skuCode（1品占6缸 = 6个缸格指向同一打秤码）         │
+│    • 支持棚格图 Excel 导入（自动展开合并单元格）或 2D/3D 可视化批量选缸绑定     │
+│    • 支持每日 POS 销售 Excel/CSV 导入（按 storeId+date+code 覆盖合并，可回滚） │
+│    • 验收演示可用「一键填充测试商品与30天销售数据」快速看热力效果               │
+└──────────────────────────────────────┬───────────────────────────────────────┘
+                                       ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 4. 3D / 2D 品效热力诊断（品效工作台）                                          │
+│    • 品效指数 = 销售额占比 ÷ 陈列缸格面积占比（支持「全场口径」与「品类内口径」）│
+│    • 自动按阈值（默认 ±20%）在 3D 货架与 2D 平面图渲染红/黄/绿/灰四色热力状态   │
+│    • 点击 3D 货架或右侧 SKU 排行联动聚焦，辅助门店调面、扩缸或下架低效品        │
+└──────────────────────────────────────┬───────────────────────────────────────┘
+                                       ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ 5. 手机 H5 分享演示（分享弹窗 + 二维码）                                       │
+│    • 支持「多店自由切换演示链接」与「&lock=1 锁定当前单店链接」                 │
+│    • 手机微信扫码免登录只读查看 3D 旋转沙盘、2D 缸格图与品类/SKU 排行           │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 三、代码架构与复刻边界（哪些保留，哪些重写）
+
+```
+├── server.ts                          🔁 [需改造] Express 后端入口：
+│                                         • /api/stores/* 当前写本地 data/stores-vault.json → 须换腾讯云 DB
+│                                         • /api/layout/infer 当前调 Gemini 视觉模型 → 须换国内视觉大模型
+│
+├── src/types/store.ts                 ✅ [100% 保留] 全局 TypeScript 数据契约（含 storeCode / floorBlocks / 异形货架）
+│
+├── src/domain/                        ✅ [100% 保留] 纯前端业务计算引擎（零云依赖）
+│   ├── geometry.ts                       直排 / 360°圆形 / 180°弧形货架几何算法与缸格世界坐标生成
+│   ├── efficiency.ts                     品效指数纯函数计算（全场/品类内、红黄绿阈值、未绑缸滞销品识别）
+│   ├── excelParser.ts                    SheetJS 棚格图合并单元格展开、销售表解析与模板导出
+│   └── demoData.ts                       4 套样板门店 + 一键生成全店模拟商品与 30 天销售数据
+│
+├── src/components/                    ✅ [100% 保留] 全部交互与渲染组件（零云依赖）
+│   ├── StoreBlueprintHub.tsx             独立门店与专属底图管理台（一店一底图、新建门店编号+店名校验弹窗）
+│   ├── StoreStudio.tsx                   2D/3D 空间建模工作台（可缩放画布、长宽直输+拖边、不规则拼块、AI识图）
+│   ├── StoreScene3D.tsx                  Three.js 3D 沙盘渲染（含不规则地台/立柱/缺角、圆/弧形货架、GLB外壳、品效着色）
+│   ├── ShelfPlanogram2D.tsx              2D 货架平面缸格热力图（同打秤码自动合并外框 + 批量选择）
+│   ├── AnalyticsPanel.tsx                时间/品类/口径筛选条、品类汇总、低效 SKU 升序排行
+│   ├── BinDetailDrawer.tsx               缸格详情抽屉 + 批量绑定商品编辑栏
+│   ├── DataManageModal.tsx               棚格图/销售 Excel 导入、批次历史回滚、口径阈值配置
+│   ├── ShareH5Modal.tsx                  多店/单店锁定 H5 分享链接 + 矢量二维码
+│   └── FileDownloadGuideModal.tsx        导出文件说明弹窗
+│
+├── src/lib/                           🔁 [核心替换区] 数据持久化、认证与文件同步层
+│   ├── serverStoreSync.ts                前端调用 /api/stores/* 的 REST 客户端（若走自建后端 API 可直接沿用并加 Token）
+│   ├── localStoreVault.ts                浏览器 localStorage + IndexedDB(GLB缓存) + .store3d.json 导入导出
+│   ├── storeRepository.ts                [需替换] 云端数据库 11 个标准接口（当前对接 Firebase）
+│   └── firebase.ts                       [需删除/替换] Firebase 初始化与 Auth → 替换为企微/SSO/账号登录
+│
+├── tencent-cloud-pack/                📘 [历史参考包] 早期 CloudBase 安全规则与适配参考模板（新字段请以本 README 为准）
+└── firebase-blueprint.json /          🧹 [迁移后删除] Firebase 残留配置与规则文件
+    firestore.rules
+```
+
+---
+
+## 四、腾讯云复刻改造四大核心模块（同事重点对照）
+
+### 4.1 数据库替换（替换 `data/stores-vault.json` 与 Firebase）
+
+当前演示版在 `server.ts` 中将多门店数据临时落盘到 `data/stores-vault.json`，**该文件在容器重启或多实例扩容时会丢失/冲突，生产环境禁止使用**。
+
+推荐在腾讯云采用 **TDSQL-C (MySQL / PostgreSQL) + Node.js/Go/Java 后端 API**（或 **CloudBase 文档数据库**），核心覆盖 **5 张表 / 集合**：
+
+#### 1. `stores`（门店主表 — 强制「一店一码一底图」）
+| 字段 | 类型建议 (MySQL/PG) | 约束 | 说明 |
+|---|---|---|---|
+| `id` | `VARCHAR(64)` | PK | 门店唯一 ID，正则 `^[a-zA-Z0-9_-]{2,80}$` |
+| `store_code` | `VARCHAR(32)` | **UNIQUE NOT NULL** | **业务门店编号**（如 `MD-001`），前端建店强制唯一校验 |
+| `name` | `VARCHAR(80)` | NOT NULL | 门店名称（显示在顶部导航、管理台卡片、3D 招牌） |
+| `description` | `VARCHAR(300)` | NULL | 门店说明/地址备注 |
+| `owner_id` | `VARCHAR(128)` | NOT NULL | 创建者/管理员 UID，创建后不可随意篡改 |
+| `is_public_share` | `BOOLEAN` | DEFAULT TRUE | **H5 分享开关**：`true` 允许手机端免登录只读；`false` 仅内部可见 |
+| `config` | `JSON / JSONB` | NOT NULL | `{ threshold: 0.2, baseMode: "all"\|"category", zeroSalesAsRed: true, categoryTargets: {} }` |
+| `shelf_count` / `cell_count` | `INT` | NOT NULL | 当前底图货架组数与总缸格数（冗余统计字段，便于管理台卡片展示） |
+| `created_at` / `updated_at` | `TIMESTAMP` | NOT NULL | **必须由服务端生成**，禁止信任前端时间 |
+
+#### 2. `store_layouts`（门店底图 + 货架 + 缸格 + SKU 快照表）
+> 推荐在关系型数据库中也用 `JSON / JSONB` 整店存储快照（单店 100~600 缸仅约 40~80KB），首屏仅需 1 次查询，且天然支持原子覆盖与一键回滚。
+
+| 字段 | 类型建议 | 说明 |
 |---|---|---|
-| `batchId` | string (PK) | 批次号（如 `imp_layout_1764500000`） |
-| `storeId` / `ownerId` | string | 所属门店与所有者 |
-| `type` | `'layout' \| 'sales'` | 导入类型 |
-| `fileName` | string (≤160) | 原始上传文件名 |
-| `rowCount` / `failedCount` | int | 成功行数 / 校验失败行数 |
-| `status` | `'active' \| 'rolled_back'` | **终态锁定**：一旦变为 `rolled_back`，禁止非超管重新改回 `active` |
-| `backupLayoutId` | string (可选) | 棚格图导入前自动生成的旧布局备份 ID |
-| `createdBy` / `createdAt` | string / timestamp | 操作人 UID 与服务端时间 |
+| `id` | `VARCHAR(128)` PK | 生效底图固定为 `{storeId}__current`；导入前自动备份为 `{storeId}__backup_{batchId}` |
+| `store_id` | `VARCHAR(64)` INDEX | 关联 `stores.id` |
+| `version` | `INT` | 每次保存底图或改绑商品版本号 `+1`（可做乐观锁防多人覆盖） |
+| `is_public_share` | `BOOLEAN` | 仅 `current` 跟随门店公开开关；**所有 `backup_*` 快照必须强制为 `false`** |
+| `floorplan` | `JSON / JSONB` | **门店底图与不规则户型定义**（详见下节 JSON 契约） |
+| `shelves` | `JSON / JSONB` | 货架数组（≤30 组），含 `shape: 'rect'\|'round'\|'arc'`、`radius`、`rotationY` 等 |
+| `cells` | `JSON / JSONB` | 缸格数组（≤600 缸），含世界坐标 `(x,y,z,w,h,d,facingAngle)` 与绑定字段 `skuCode` |
+| `skus` | `JSON / JSONB` | 商品主数据数组 `{ code, name, category, unitPrice? }` |
 
-#### 5. `admins`（管理员白名单表）
-- 字段：`uid` (PK)、`role` (`'admin'`)、`email` / `note`；
-- **安全铁律**：禁止任何客户端接口直接写入 `admins` 表，仅通过数据库控制台或运维脚本维护。
+**`floorplan` JSON 核心字段（与 `src/types/store.ts` 严格一致）**：
+```json
+{
+  "widthMeters": 9.6,
+  "depthMeters": 7.6,
+  "wallHeight": 3.2,
+  "entranceSide": "south",
+  "floorBlocks": [
+    {
+      "id": "fb_cut_se",
+      "label": "梯井缺角禁摆区",
+      "kind": "cutout",
+      "x": 2.9,
+      "z": 2.0,
+      "w": 3.8,
+      "d": 3.6
+    }
+  ],
+  "referenceImageDataUrl": "建议腾讯云改为 COS URL",
+  "referenceOpacity": 0.45,
+  "glbShell": {
+    "assetKey": "建议腾讯云改为 COS URL",
+    "fileName": "store.glb",
+    "scale": 1,
+    "offsetX": 0,
+    "offsetY": 0,
+    "offsetZ": 0,
+    "rotationY": 0,
+    "opacity": 0.85,
+    "visible": true
+  }
+}
+```
+> `floorBlocks[].kind` 支持 4 种模块化户型拼块：
+> - `rect`：地面扩展方块（用于凸字形、L 型外扩区域）
+> - `cutout`：缺角/电梯井/禁摆建筑实体块
+> - `arc`：弧形外扩迎宾前厅
+> - `pillar`：结构承重立柱（带柱脚底座）
+
+#### 3. `store_sales`（每日打秤码销售表）
+- **联合唯一索引**：`UNIQUE(store_id, sale_date, sku_code)` —— 重复导入同一天同一打秤码时，**必须 `ON DUPLICATE KEY UPDATE` / `UPSERT` 覆盖旧值**。
+- **查询索引**：`INDEX(store_id, batch_id)`（用于按导入批次一键回滚）与 `INDEX(store_id, sale_date)`。
+- 核心字段：`store_id`, `sale_date (DATE / YYYY-MM-DD)`, `sku_code`, `amount (DECIMAL(12,2))`, `qty (DECIMAL(12,3))`, `batch_id`。
+
+#### 4. `store_imports`（导入审计与回滚日志表 — 严禁公开！）
+- 字段：`batch_id (PK)`, `store_id`, `owner_id`, `type ('layout'|'sales')`, `file_name`, `row_count`, `failed_count`, `status ('active'|'rolled_back')`, `backup_layout_id`, `created_by`, `created_at`。
+- **终态铁律**：批次变为 `rolled_back` 后禁止普通管理员再改回 `active`。
+
+#### 5. `admins`（管理员白名单 / RBAC 角色表）
+- 严禁前端接口直接写入，仅由运维脚本或内部权限系统同步。
 
 ---
 
-## 三、权限模型与安全规则强制要求
+### 4.2 后端接口契约（两种落地路线二选一）
 
-无论你是写 **CloudBase 自定义安全规则 JSON**，还是写 **后端 API 中间件鉴权**，必须同时满足以下 6 条安全底线：
+#### 路线 A（推荐）：保留前端 REST 风格，直接用腾讯云后端实现 `/api/*`
+当前前端 `src/lib/serverStoreSync.ts` 与 `StoreStudio.tsx` 已对接以下 REST 接口，你只需把 `server.ts` 里的内存/JSON 文件逻辑改为读写 MySQL/PG 即可：
 
-| 资源 / 操作 | 免登录访客（手机 H5 分享链接） | 普通已登录用户 | 门店 Owner / 管理员 (`admins`) |
+| 接口 | 方法 | 说明 | 权限要求 |
 |---|---|---|---|
-| 读取 `stores`（`isPublicShare=true`） | ✅ 允许只读 | ✅ 允许只读 | ✅ 允许读写 |
-| 读取 `stores`（`isPublicShare=false`） | ❌ 拒绝 | ❌ 拒绝 | ✅ 允许读写 |
-| 读取当前生效布局 (`current`) | ✅ 仅当门店公开时允许 | ✅ 仅当门店公开时允许 | ✅ 允许读写 |
-| 读取历史备份布局 (`backup_*`) | ❌ **严禁** | ❌ **严禁** | ✅ 允许 |
-| 读取销售数据 (`store_sales`) | ✅ 仅当门店公开时允许 | ✅ 仅当门店公开时允许 | ✅ 允许读写 |
-| 读写导入日志 (`store_imports`) | ❌ **严禁** | ❌ **严禁** | ✅ 允许 |
-| 写 `admins` 白名单表 | ❌ **严禁** | ❌ **严禁** | ❌ 仅服务端/控制台维护 |
+| `/api/health` | `GET` | 健康检查（返回服务与 AI 识图配置状态） | 公开 |
+| `/api/stores` | `GET` | 获取当前用户可见门店列表（公开门店 + 本人/授权门店） | 免登录返回公开店；登录返回全量授权店 |
+| `/api/stores/:storeId` | `GET` | 获取单店完整 `StoreBundle`（含 `meta + layout + sales`） | 公开店可免登录只读；私有店需鉴权；不存在返回 `404` |
+| `/api/stores/:storeId` | `PUT` | 创建或覆写更新整店数据（需校验 `storeCode` 唯一性） | **仅登录管理员 / 门店负责人** |
+| `/api/stores/:storeId` | `DELETE` | 删除门店及其关联数据 | **仅登录管理员 / 门店负责人** |
+| `/api/layout/infer` | `POST` | 上传平面图 Base64 → 视觉大模型推理 → 返回结构化货架 JSON | **仅登录管理员** |
 
-> **关键防坑点（已踩过并修复）**：
-> 当查询一个**尚未初始化建库**的默认门店 ID（如 `flagship-shopinshop-01`）时，查询接口必须安全返回 `null / 404`（而不是抛出 `403 PERMISSION_DENIED`），以便前端优雅降级展示内置的 100 缸演示沙盘。
+> 若希望进一步细化拆分，也可以参考 `src/lib/storeRepository.ts` 中的 **11 个仓库接口契约**（`checkIsUserAdmin`、`canUserEditStore`、`listAccessibleStores`、`loadStoreBundle`、`seedDemoStoreToCloud`、`saveStoreSettings`、`saveLayoutBindings`、`commitLayoutImport`、`commitSalesImport`、`listImportBatches`、`rollbackImportBatch`），按需将 `saveLayoutBindings`、`commitSalesImport` 等拆成独立接口。
 
----
-
-## 四、重写 `src/lib/storeRepository.ts` 必须实现的 11 个接口契约
-
-只要你用腾讯云数据库（或自建后端 API）完整实现以下 11 个导出函数并保持签名一致，**`src/App.tsx` 及全部 3D/2D/分析组件可零改动直接运行**：
-
-1. `checkIsUserAdmin(user) → Promise<boolean>`：检查当前登录用户是否在 `admins` 白名单或配置的超管账号中。
-2. `canUserEditStore(user, isAdmin, storeMeta) → boolean`：判断当前用户是否有权编辑/导入指定门店。
-3. `listAccessibleStores(user) → Promise<StoreMeta[]>`：列出所有公开门店 + 当前用户拥有的门店。
-4. `loadStoreBundle(storeId) → Promise<StoreBundle | null>`：按 `storeId` 读取 `meta + layout(current) + sales`；门店不存在返回 `null`；私有门店无权限则抛权限错误。
-5. `seedDemoStoreToCloud(user, storeId?, customName?) → Promise<StoreBundle>`：将 `createDemoStoreBundle()` 写入数据库，设为公开只读并返回云端同步态。
-6. `saveStoreSettings(storeId, meta, updates) → Promise<void>`：更新店名、说明、品效配置或 `isPublicShare`（**切换 `isPublicShare` 时必须同步更新关联布局与销售的公开标记**）。
-7. `saveLayoutBindings(storeId, meta, currentLayout, nextCells, nextSkus) → Promise<LayoutSnapshot>`：保存管理员在 2D/3D 中修改的缸格绑定与新增 SKU，版本号 `+1`。
-8. `commitLayoutImport(user, storeId, meta, currentLayout, fileName, nextShelves, nextCells, mergedSkus)`：**先备份旧布局到 `backup_{batchId}` → 覆写 `current` → 写入 `store_imports` 日志**。
-9. `commitSalesImport(user, storeId, meta, currentLayout, existingSales, fileName, newRecords, discoveredSkus, failedCount)`：**按 `date + code` 覆盖合并销售记录 → 补全未知 SKU 名称/品类 → 写入 `store_imports` 日志**。
-10. `listImportBatches(storeId, ownerId) → Promise<ImportBatch[]>`：按时间倒序读取该门店导入历史。
-11. `rollbackImportBatch(storeId, meta, batchItem, existingSales)`：
-    - 若 `type === 'layout'`：从 `backupLayoutId` 恢复旧布局至 `current`；
-    - 若 `type === 'sales'`：删除该 `batchId` 写入的销售记录；
-    - 并将该批次状态标记为 `rolled_back`。
+#### 路线 B：使用腾讯云 CloudBase（文档库 + 云函数）
+可参考 `tencent-cloud-pack/` 目录下的模板，重写 `src/lib/firebase.ts` 与 `src/lib/storeRepository.ts` 的 11 个导出函数即可（注意补齐 `storeCode` 与 `floorplan.floorBlocks` 字段校验规则）。
 
 ---
 
-## 五、2D/3D 棚格图初始化 & 绑定关系更新全流程
+### 4.3 对象存储改造（腾讯云 COS — 解决图片与 3D 底模跨设备问题）
 
-### 5.1 棚格图（2D & 3D）初始化流程（无须手工 3D 建模）
-
-```
-线下盘点货架尺寸/位置 ──▶ 制作棚格图 Excel（1 Sheet = 1 组货架，合并单元格 = 1品占多缸）
-                              │
-                              ▼ 浏览器端 SheetJS (src/domain/excelParser.ts)
-                  1. 展开 !merges 合并区域为标准 Cell(row, col) 数组
-                  2. 自动推导每组货架 3D 位置 (posX, posZ, rotationY, type)
-                     ※ 推荐增强：支持可选 `_layout` Sheet 直接填门店真实米制坐标
-                  3. 计算每个缸格世界坐标 (x, y, z, w, h, d) 并入库
-                              │
-                 ┌────────────┴────────────┐
-                 ▼                         ▼
-        2D 平面缸格热力图           3D 店中店立体货架沙盘
-     (同打秤码自动合并边框)     (自动拼装立柱/层板/吊牌/可点击缸体)
-```
-
-### 5.2 绑定关系冷启动初始化 & 日常三大更新闭环
-
-- **唯一锚点**：货架与商品的唯一联系字段为 **`Cell.skuCode`**（1 个商品占 6 缸 = 6 个 `Cell` 的 `skuCode` 指向同一打秤码）。
-- **新店冷启动三步法（替换 Demo 数据）**：
-  1. **建货架骨架**：管理员登录后上传真实门店「棚格图 Excel」（格内可直接填打秤码，也可先留空只建货架框架）；
-  2. **灌历史销售 + 自动建商品档案**：上传近 7~30 天 POS 销售表（含 `日期、打秤码、商品名称、品类、销售额、销量`），系统自动抽取并补全 `skus[]` 主数据，无需手工录商品；
-  3. **可视化补绑定**：进入「编辑绑定模式」，在 2D（支持按层/按列批量选）或 3D 货架上点击缸格搜索绑定打秤码并保存。
-- **日常三大更新**：
-  - **每天**：上传当日 POS 销售 Excel/CSV → 同日同码自动覆盖，异常行可导出 CSV，传错可按批次回滚；
-  - **随时微调**：手机或 PC 进入「编辑绑定」点选缸格改绑新商品或清空；
-  - **换季重排**：重新上传整店棚格图 Excel → 自动留存旧布局备份，支持一键回滚。
+当前演示版为了零配置运行做了两处妥协，**上腾讯云生产环境强烈建议改造**：
+1. **2D 叠图参考底图 (`floorplan.referenceImageDataUrl`)**：
+   - 现状：以 Base64 存在 JSON 里，且为防撑爆存储限制了 `800KB~900KB`。
+   - 改造：前端上传图片时直传腾讯云 **COS**（服务端签发临时 STS 凭证），数据库只存 COS CDN URL。
+2. **3ds Max 导出的 `.glb/.gltf` 3D 外壳模型 (`floorplan.glbShell`)**：
+   - 现状：存在当前浏览器的 `IndexedDB` 中，**换台电脑或手机微信打开分享链接时看不到 GLB 外壳**。
+   - 改造：将 `.glb` 上传至 COS，把 `assetKey` 替换为 COS URL，修改 `StoreScene3D.tsx` 中 `loadGlbAsset` 改为按 URL `fetch` 加载即可实现全端同步展示。
 
 ---
 
-## 六、给腾讯云 Agent 的「拉取 GitHub 重建」指令模板
+### 4.4 AI 图像识别功能改造与自行绑定 API 指南（核心必看）
 
-将本仓库推送到 GitHub 后，把下面这段话直接发给你的腾讯云 Agent 即可：
+系统里「上传门店平面图 / CAD / 3ds Max 渲染图 → AI 自动识别出门店长宽与每组货架位置」的核心能力，**全部收口在后端唯一一个接口：`server.ts` 中的 `POST /api/layout/infer`**（前端调用位置在 `src/components/StoreStudio.tsx`）。
 
-```text
-请先 git clone 我的 GitHub 仓库：<填入你的 GitHub 仓库地址>。
-仔细阅读根目录的 README.md 和 tencent-cloud-pack/ 下的迁移说明与规则文件。
+> **现状与影响说明**：
+> - 原演示环境绑定的是原作者个人的 Google Gemini API Key（运行态环境变量注入，仓库内不含任何密钥）。
+> - **拉取代码后若未配置你自己的 API Key**：点击「AI 智能识图」会提示 `服务端未配置 GEMINI_API_KEY`，但**不影响其他所有功能**（手动 2D/3D 建模、不规则户型拼块、底图叠图描摹、Excel 导入、品效计算、H5 分享均可 100% 正常使用）。
+> - **若要开启 AI 识图能力，你必须按以下两种方案二选一，自行绑定自己的 API**：
 
-你的任务是把这个「店中店 3D 陈列品效分析与 H5 分享系统」重建并部署到我的腾讯云环境中：
-1. 严格保留 src/components/*、src/domain/*、src/types/* 的全部 3D/2D 渲染、品效计算和 Excel 导入功能，不要重写或删减 UI 功能。
-2. 删除 Firebase 依赖与配置，按 README.md 第二～四章的数据模型、安全权限要求和 11 个 Repository 接口契约，使用腾讯云数据库（CloudBase 文档库 或 MySQL/PostgreSQL + 后端 API，请先确认我环境可用的数据库类型）重写 src/lib/firebase.ts 与 src/lib/storeRepository.ts，并把登录方式替换为账号密码/企业微信登录 + 分享链接免登录只读访问。
-3. 在 src/domain/excelParser.ts 中保留自动布局的同时，增加对可选 `_layout` 工作表的解析，方便我用真实门店米制坐标精准还原 3D 货架位置。
-4. 完成数据库建表/建集合、安全权限配置、构建并部署为手机微信可直接打开的 HTTPS H5 页面。
-```
+#### 方案一：继续使用 Google Gemini（适合有海外网络 + 自有 Gemini Key）
+- **无需改任何业务代码**，只需去 Google AI Studio 申请你自己的 API Key，在服务器 `.env` 或容器环境变量中配置：
+  ```bash
+  GEMINI_API_KEY="填入你自己的_GEMINI_API_KEY"
+  ```
+- 重启服务后，访问 `GET /api/health` 确认 `"geminiConfigured": true` 即可使用。
+
+#### 方案二：改接国内视觉大模型（推荐，适配腾讯云国内网络环境）
+国内腾讯云服务器无法直连 Google API，请直接改造 **`server.ts` 中的 `POST /api/layout/infer`**，替换为你们公司自己的视觉大模型 API（例如 **腾讯混元视觉 `hunyuan-vision`**、**阿里云通义千问 `qwen-vl-max`**、**火山豆包视觉**，或任意支持 OpenAI 协议的 Vision 模型）：
+
+1. **只改后端这 1 个接口，前端零改动**：
+   - 在 `server.ts` 中移除 `@google/genai` 调用逻辑（并在 `package.json` 移除该依赖）；
+   - 将环境变量 `GEMINI_API_KEY` 改为你自己的模型凭证（如 `HUNYUAN_API_KEY` / `OPENAI_API_KEY` + `VISION_BASE_URL`），并在 `GET /api/health` 同步检查新的环境变量名；
+   - **安全铁律**：API Key 必须只放在后端环境变量中，严禁写死在前端代码或直接提交到 GitHub！
+2. **保持请求入参不变（前端已固定按此结构传参）**：
+   ```json
+   {
+     "imageBase64": "data:image/png;base64,... 或纯 base64 字符串",
+     "mimeType": "image/png | image/jpeg | image/webp",
+     "widthHintMeters": 12,
+     "depthHintMeters": 9,
+     "storeName": "门店名称（可选）",
+     "userNotes": "用户补充说明（可选）"
+   }
+   ```
+3. **保持响应 JSON 结构不变（前端 `StoreStudio.tsx` 按此结构直接生成货架）**：
+   ```json
+   {
+     "widthMeters": 12,
+     "depthMeters": 9,
+     "entranceSide": "south",
+     "reasoning": "识别说明文本（会展示给用户作为微调参考）",
+     "shelves": [
+       {
+         "name": "A区靠墙架",
+         "zone": "靠墙区",
+         "type": "wall",
+         "shape": "rect",
+         "posX": -3.2,
+         "posZ": -3.8,
+         "rotationDeg": 0,
+         "radius": 0,
+         "rows": 4,
+         "cols": 6
+       }
+     ]
+   }
+   ```
+   - `type`：`wall`（靠墙架）| `island`（中岛柜）| `endcap`（端头架）
+   - `shape`：`rect`（直排）| `round`（360°圆形中岛，`radius` 约 `0.9~2.0`）| `arc`（180°弧形端头，`radius` 约 `0.8~1.8`）
+   - 若替换后的大模型不支持原生 `responseSchema`，务必在 Prompt 中强制要求「只输出纯 JSON，不要输出 Markdown 代码块」，并在后端用 `try/catch` 剥离 ```` ```json ... ``` ```` 后再 `JSON.parse`。
+4. **必须保留坐标系 Prompt 约定（可直接复用 `server.ts` 里的中文 Prompt，避免货架镜像或错位）**：
+   - 门店地面中心为原点 `(posX=0, posZ=0)`，单位：米；
+   - `X` 轴向右为正，范围 `[-widthMeters/2, +widthMeters/2]`；
+   - `Z` 轴向下（南侧主入口）为正，上方后墙为负 `Z`，范围 `[-depthMeters/2, +depthMeters/2]`；
+   - `rotationDeg`：`0`=朝南(`+Z`)，`180`=朝北(`-Z`)，`90`=朝东(`+X`)，`-90`=朝西(`-X`)。
+
+---
+
+## 五、腾讯云落地避坑与关键注意事项清单
+
+1. **严守「一店一码一底图」与防误删保护**：
+   - 新建门店必须先有唯一的 `storeCode` + `name`；编辑老店保存时走 `PUT /api/stores/:storeId` 覆写原底图，绝不产生重复脏门店；
+   - 当门店已有商品绑缸（`cells.some(c => c.skuCode)`）时，若用户通过 AI 识图或重建骨架替换货架，需保留前端的二次确认拦截，避免丢失门店历史绑缸关系。
+2. **H5 免登录分享的安全边界**：
+   - `isPublicShare = true` 时，手机扫码可免登录只读门店信息、当前 `current` 布局与销售汇总；
+   - **严禁把 `backup_*` 历史快照、`store_imports` 导入审计日志、以及管理员接口暴露给未登录访客**；
+   - 查询不存在的 `storeId` 时，后端应返回 `404`（前端回退默认演示店），不要返回模糊的 `403` 或 `500`。
+3. **URL 分享参数约定（前端已内置支持）**：
+   - `?store=<storeId>`：直接打开指定门店；
+   - `?store=<storeId>&lock=1`：锁定单店模式，隐藏顶部门店切换下拉框（适合单独发给某位店长复盘）。
+4. **认证与写接口鉴权补齐**：
+   - 当前演示版 `server.ts` 的 `PUT/DELETE /api/stores/:storeId` 为方便体验未强制校验登录 Token；**部署到腾讯云公网前，务必加上企业微信 / SSO / JWT 中间件鉴权**，校验当前用户是否为管理员或该门店 `owner_id`。
+5. **移动端微信 WebGL 性能建议**：
+   - Three.js 沙盘在低端安卓微信内核中对对象数量敏感，建议单店控制在 **≤ 30 组货架、≤ 600 个缸格**（数据契约默认上限）；
+   - 如需微信分享自定义卡片标题/缩略图，需部署 HTTPS 并接入微信 JS-SDK。
+6. **POS 与 ERP 自动对接演进方向**：
+   - 当前支持手动上传每日 POS 销售 Excel/CSV；正式接入公司数仓后，只需写定时任务（如腾讯云 SCF 定时触发器）每日凌晨按 `(store_id, sale_date, sku_code)` 写入 `store_sales` 表并补全 `skus` 主数据，前端品效看板即可全自动 T+1 刷新。
+
+---
+
+## 六、环境变量说明
+
+| 变量名 | 必填 | 说明 |
+|---|---|---|
+| `PORT` | 否 | 服务监听端口，默认 `3000` |
+| `NODE_ENV` | 否 | 生产环境设为 `production`（静态托管 `dist/` 目录） |
+| `GEMINI_API_KEY` | 仅演示版 AI 识图 | 当前演示环境使用；**腾讯云生产环境请替换为你们选用的国内视觉大模型 Key（如 `HUNYUAN_API_KEY` / `DASHSCOPE_API_KEY`）** |
+| `DATABASE_URL` | 腾讯云落地必填 | 替换文件存储后，配置 MySQL / PostgreSQL 连接串 |
+| `COS_BUCKET` / `COS_REGION` | 建议配置 | 腾讯云对象存储，用于托管 2D 参考底图与 3D `.glb` 模型文件 |
