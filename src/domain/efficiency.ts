@@ -3,6 +3,7 @@ import type {
   CategoryMetrics,
   EfficiencyReport,
   HeatLevel,
+  MetricWeightMode,
   SaleRecord,
   Shelf,
   ShelfPlacement,
@@ -20,6 +21,35 @@ export interface EfficiencyInput {
   dateTo: string;
   config: StoreConfig;
 }
+
+export const WEIGHT_MODE_META: Record<
+  MetricWeightMode,
+  {
+    label: string;
+    shortLabel: string;
+    shareLabel: string;
+    unitLabel: string;
+  }
+> = {
+  volume: {
+    label: '按体积占比 (m³)',
+    shortLabel: '按体积',
+    shareLabel: '体积%',
+    unitLabel: '体',
+  },
+  area: {
+    label: '按陈列面积 (㎡)',
+    shortLabel: '按面积',
+    shareLabel: '面积%',
+    unitLabel: '面',
+  },
+  count: {
+    label: '按缸格数量',
+    shortLabel: '按格数',
+    shareLabel: '格数%',
+    unitLabel: '格',
+  },
+};
 
 export const HEAT_META: Record<
   HeatLevel,
@@ -81,6 +111,35 @@ export const HEAT_META: Record<
   },
 };
 
+export function getCellVolumeM3(cell: Pick<Cell, 'w' | 'h' | 'd' | 'volume'>): number {
+  if (typeof cell.volume === 'number' && Number.isFinite(cell.volume) && cell.volume > 0) {
+    return cell.volume;
+  }
+  const w = Number.isFinite(cell.w) && cell.w > 0 ? cell.w : 0.62;
+  const h = Number.isFinite(cell.h) && cell.h > 0 ? cell.h : 0.44;
+  const d = Number.isFinite(cell.d) && cell.d > 0 ? cell.d : 0.52;
+  return w * h * d;
+}
+
+export function getCellFaceAreaM2(cell: Pick<Cell, 'w' | 'h'>): number {
+  const w = Number.isFinite(cell.w) && cell.w > 0 ? cell.w : 0.62;
+  const h = Number.isFinite(cell.h) && cell.h > 0 ? cell.h : 0.44;
+  return w * h;
+}
+
+export function formatVolume(volumeM3: number): string {
+  if (!Number.isFinite(volumeM3) || volumeM3 <= 0) return '0 L';
+  if (volumeM3 < 1) {
+    return `${Math.round(volumeM3 * 1000)}L`;
+  }
+  return `${volumeM3.toFixed(2)}m³`;
+}
+
+export function formatVolumeM3(volumeM3: number): string {
+  if (!Number.isFinite(volumeM3) || volumeM3 <= 0) return '0.00 m³';
+  return `${volumeM3.toFixed(2)} m³`;
+}
+
 export function classifyHeat(index: number | null, threshold: number): HeatLevel {
   if (index === null || !Number.isFinite(index)) return 'gray';
   const t = Math.max(0.01, Math.min(0.9, threshold));
@@ -106,12 +165,15 @@ export function formatIndex(index: number | null): string {
 
 /**
  * Pure efficiency calculation engine.
+ * Supports volume-weighted (w*h*d, default), face-area-weighted (w*h), and cell-count weighting.
  * Safe against zero denominators (never produces NaN or Infinity).
  */
 export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyReport {
   const { shelves, cells, skus, sales, dateFrom, dateTo, config } = input;
   const threshold = Number.isFinite(config.threshold) ? config.threshold : 0.2;
   const baseMode = config.baseMode === 'category' ? 'category' : 'all';
+  const weightMode: MetricWeightMode =
+    config.weightMode === 'area' || config.weightMode === 'count' ? config.weightMode : 'volume';
 
   const shelfNameMap = new Map<string, string>();
   for (const s of shelves) {
@@ -123,22 +185,46 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
     skuInfoMap.set(sku.code, sku);
   }
 
-  // Count bound cells per SKU and shelf placement breakdown
+  // Accumulate bound cells, physical volume (m³), face area (m²), and active weight per SKU
   const skuCellCount = new Map<string, number>();
-  const skuShelfCounts = new Map<string, Map<string, number>>();
+  const skuVolumeMap = new Map<string, number>();
+  const skuFaceAreaMap = new Map<string, number>();
+  const skuWeightMap = new Map<string, number>();
+  const skuShelfStats = new Map<string, Map<string, { count: number; volumeM3: number }>>();
+
   let totalBoundCells = 0;
+  let totalVolumeM3 = 0;
+  let totalBoundVolumeM3 = 0;
+  let totalBoundWeight = 0;
 
   for (const cell of cells) {
+    const vol = getCellVolumeM3(cell);
+    const face = getCellFaceAreaM2(cell);
+    const wt = weightMode === 'volume' ? vol : weightMode === 'area' ? face : 1;
+    totalVolumeM3 += vol;
+
     const code = cell.skuCode?.trim() || null;
     if (!code) continue;
+
     totalBoundCells += 1;
+    totalBoundVolumeM3 += vol;
+    totalBoundWeight += wt;
+
     skuCellCount.set(code, (skuCellCount.get(code) ?? 0) + 1);
-    let shelfMap = skuShelfCounts.get(code);
+    skuVolumeMap.set(code, (skuVolumeMap.get(code) ?? 0) + vol);
+    skuFaceAreaMap.set(code, (skuFaceAreaMap.get(code) ?? 0) + face);
+    skuWeightMap.set(code, (skuWeightMap.get(code) ?? 0) + wt);
+
+    let shelfMap = skuShelfStats.get(code);
     if (!shelfMap) {
-      shelfMap = new Map<string, number>();
-      skuShelfCounts.set(code, shelfMap);
+      shelfMap = new Map<string, { count: number; volumeM3: number }>();
+      skuShelfStats.set(code, shelfMap);
     }
-    shelfMap.set(cell.shelfId, (shelfMap.get(cell.shelfId) ?? 0) + 1);
+    const prev = shelfMap.get(cell.shelfId) ?? { count: 0, volumeM3: 0 };
+    shelfMap.set(cell.shelfId, {
+      count: prev.count + 1,
+      volumeM3: prev.volumeM3 + vol,
+    });
   }
 
   // Filter sales by date range [dateFrom, dateTo] and aggregate per SKU
@@ -153,7 +239,8 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
     const code = sale.code?.trim();
     if (!code) continue;
     const amount = Number.isFinite(sale.amount) && sale.amount >= 0 ? sale.amount : 0;
-    const qty = typeof sale.qty === 'number' && Number.isFinite(sale.qty) && sale.qty >= 0 ? sale.qty : 0;
+    const qty =
+      typeof sale.qty === 'number' && Number.isFinite(sale.qty) && sale.qty >= 0 ? sale.qty : 0;
     filteredSaleCount += 1;
     totalSalesAmount += amount;
     totalSalesQty += qty;
@@ -164,13 +251,12 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
   const hasSalesData = filteredSaleCount > 0 && totalSalesAmount > 0;
 
   // Gather all involved SKU codes (either bound on shelves or having sales)
-  const allCodes = new Set<string>([
-    ...skuCellCount.keys(),
-    ...skuSalesAmount.keys(),
-  ]);
+  const allCodes = new Set<string>([...skuCellCount.keys(), ...skuSalesAmount.keys()]);
 
-  // Aggregate category totals (only bound cells contribute to category area; all sales in category contribute to category sales)
+  // Aggregate category totals
   const catCells = new Map<string, number>();
+  const catVolumes = new Map<string, number>();
+  const catWeights = new Map<string, number>();
   const catSales = new Map<string, number>();
   const catQty = new Map<string, number>();
   const catSkus = new Map<string, Set<string>>();
@@ -179,12 +265,17 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
     const info = skuInfoMap.get(code);
     const category = info?.category?.trim() || '未分类';
     const cCount = skuCellCount.get(code) ?? 0;
+    const cVol = skuVolumeMap.get(code) ?? 0;
+    const cWt = skuWeightMap.get(code) ?? 0;
     const sAmt = skuSalesAmount.get(code) ?? 0;
     const sQty = skuSalesQty.get(code) ?? 0;
 
     catCells.set(category, (catCells.get(category) ?? 0) + cCount);
+    catVolumes.set(category, (catVolumes.get(category) ?? 0) + cVol);
+    catWeights.set(category, (catWeights.get(category) ?? 0) + cWt);
     catSales.set(category, (catSales.get(category) ?? 0) + sAmt);
     catQty.set(category, (catQty.get(category) ?? 0) + sQty);
+
     let set = catSkus.get(category);
     if (!set) {
       set = new Set<string>();
@@ -204,24 +295,30 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
     const name = info?.name?.trim() || code;
     const category = info?.category?.trim() || '未分类';
     const cellCount = skuCellCount.get(code) ?? 0;
+    const volumeM3 = Number((skuVolumeMap.get(code) ?? 0).toFixed(4));
+    const faceAreaM2 = Number((skuFaceAreaMap.get(code) ?? 0).toFixed(4));
+    const activeWeight = skuWeightMap.get(code) ?? 0;
     const salesAmount = skuSalesAmount.get(code) ?? 0;
     const salesQty = skuSalesQty.get(code) ?? 0;
 
-    const areaShare = totalBoundCells > 0 ? cellCount / totalBoundCells : 0;
+    const areaShare = totalBoundWeight > 0 ? activeWeight / totalBoundWeight : 0;
+    const volumeShare = totalBoundVolumeM3 > 0 ? volumeM3 / totalBoundVolumeM3 : 0;
+    const countShare = totalBoundCells > 0 ? cellCount / totalBoundCells : 0;
     const salesShare = totalSalesAmount > 0 ? salesAmount / totalSalesAmount : 0;
 
-    const categoryTotalCells = catCells.get(category) ?? 0;
+    const categoryTotalWeight = catWeights.get(category) ?? 0;
     const categoryTotalSales = catSales.get(category) ?? 0;
 
-    const categoryAreaShare = categoryTotalCells > 0 ? cellCount / categoryTotalCells : 0;
+    const categoryAreaShare = categoryTotalWeight > 0 ? activeWeight / categoryTotalWeight : 0;
     const categorySalesShare = categoryTotalSales > 0 ? salesAmount / categoryTotalSales : 0;
 
-    const shelfMap = skuShelfCounts.get(code);
+    const shelfMap = skuShelfStats.get(code);
     const shelfPlacements: ShelfPlacement[] = shelfMap
-      ? Array.from(shelfMap.entries()).map(([shelfId, count]) => ({
+      ? Array.from(shelfMap.entries()).map(([shelfId, stat]) => ({
           shelfId,
           shelfName: shelfNameMap.get(shelfId) ?? shelfId,
-          cellCount: count,
+          cellCount: stat.count,
+          volumeM3: Number(stat.volumeM3.toFixed(3)),
         }))
       : [];
 
@@ -266,13 +363,18 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
       name,
       category,
       cellCount,
+      volumeM3,
+      faceAreaM2,
       areaShare,
       categoryAreaShare,
+      volumeShare,
+      countShare,
       salesAmount,
       salesQty,
       salesShare,
       categorySalesShare,
       salesPerCell: cellCount > 0 ? salesAmount / cellCount : null,
+      salesPerM3: volumeM3 > 0 ? salesAmount / volumeM3 : null,
       index,
       heatLevel,
       shelfPlacements,
@@ -293,11 +395,11 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
 
   // Sort bound SKUs ascending by efficiency index (worst red first, gray last)
   skuList.sort((a, b) => {
-    if (a.index === null && b.index === null) return b.cellCount - a.cellCount;
+    if (a.index === null && b.index === null) return b.volumeM3 - a.volumeM3;
     if (a.index === null) return 1;
     if (b.index === null) return -1;
     if (a.index !== b.index) return a.index - b.index;
-    return b.cellCount - a.cellCount;
+    return b.volumeM3 - a.volumeM3;
   });
 
   unboundSkus.sort((a, b) => b.salesAmount - a.salesAmount);
@@ -306,11 +408,15 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
   const categories: CategoryMetrics[] = [];
   for (const [category, cCount] of catCells.entries()) {
     const sAmt = catSales.get(category) ?? 0;
+    const cVol = Number((catVolumes.get(category) ?? 0).toFixed(3));
+    const cWt = catWeights.get(category) ?? 0;
     if (cCount === 0 && sAmt === 0) continue;
-    const areaShare = totalBoundCells > 0 ? cCount / totalBoundCells : 0;
+
+    const areaShare = totalBoundWeight > 0 ? cWt / totalBoundWeight : 0;
     const salesShare = totalSalesAmount > 0 ? sAmt / totalSalesAmount : 0;
     const rawTarget = config.categoryTargets?.[category];
-    const targetShare = typeof rawTarget === 'number' && rawTarget > 0 && rawTarget <= 1 ? rawTarget : null;
+    const targetShare =
+      typeof rawTarget === 'number' && rawTarget > 0 && rawTarget <= 1 ? rawTarget : null;
     const denominator = targetShare ?? areaShare;
 
     let index: number | null = null;
@@ -324,6 +430,7 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
       category,
       skuCount: catSkus.get(category)?.size ?? 0,
       cellCount: cCount,
+      volumeM3: cVol,
       areaShare,
       targetShare,
       salesAmount: sAmt,
@@ -335,7 +442,7 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
   }
 
   categories.sort((a, b) => {
-    if (a.index === null && b.index === null) return b.cellCount - a.cellCount;
+    if (a.index === null && b.index === null) return b.volumeM3 - a.volumeM3;
     if (a.index === null) return 1;
     if (b.index === null) return -1;
     return a.index - b.index;
@@ -345,9 +452,12 @@ export function calculateEfficiencyReport(input: EfficiencyInput): EfficiencyRep
     dateFrom,
     dateTo,
     baseMode,
+    weightMode,
     threshold,
     totalSlots: cells.length,
     totalBoundCells,
+    totalVolumeM3: Number(totalVolumeM3.toFixed(3)),
+    totalBoundVolumeM3: Number(totalBoundVolumeM3.toFixed(3)),
     totalSalesAmount,
     totalSalesQty,
     hasSalesData,

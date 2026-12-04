@@ -13,6 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { formatVolumeM3 } from '../domain/efficiency';
 import {
   downloadFailedRowsCsv,
   downloadLayoutTemplate,
@@ -25,7 +26,14 @@ import {
 } from '../domain/excelParser';
 import type { FileDownloadResult } from '../lib/fileDownload';
 import { exportStorePackage, parseStorePackageFile } from '../lib/localStoreVault';
-import type { ImportBatch, Sku, StoreBundle, StoreConfig, StoreMeta } from '../types/store';
+import type {
+  ImportBatch,
+  MetricWeightMode,
+  Sku,
+  StoreBundle,
+  StoreConfig,
+  StoreMeta,
+} from '../types/store';
 import { FileDownloadGuideModal } from './FileDownloadGuideModal';
 
 interface DataManageModalProps {
@@ -105,6 +113,9 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
   // Settings form state
   const [storeName, setStoreName] = useState(storeMeta.name);
   const [storeDesc, setStoreDesc] = useState(storeMeta.description ?? '');
+  const [weightMode, setWeightMode] = useState<MetricWeightMode>(
+    storeMeta.config.weightMode ?? 'volume'
+  );
   const [thresholdPct, setThresholdPct] = useState(Math.round(storeMeta.config.threshold * 100));
   const [zeroSalesAsRed, setZeroSalesAsRed] = useState(storeMeta.config.zeroSalesAsRed);
   const [targetInputs, setTargetInputs] = useState<Record<string, string>>({});
@@ -113,6 +124,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
     if (!open) return;
     setStoreName(storeMeta.name);
     setStoreDesc(storeMeta.description ?? '');
+    setWeightMode(storeMeta.config.weightMode ?? 'volume');
     setThresholdPct(Math.round(storeMeta.config.threshold * 100));
     setZeroSalesAsRed(storeMeta.config.zeroSalesAsRed);
     const map: Record<string, string> = {};
@@ -139,7 +151,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
     setFeedback(null);
     setBusy(true);
     try {
-      const preview = await parseLayoutWorkbook(file, existingSkus);
+      const preview = await parseLayoutWorkbook(file, existingSkus, bundle);
       setLayoutPreview(preview);
     } catch (err) {
       setFeedback({
@@ -265,10 +277,10 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
                 <div className="text-xs text-slate-600 space-y-0.5">
                   <div className="font-semibold text-slate-900">
-                    导出本门店专属 Excel（内置 _layout 精确 3D 坐标与圆岛/弧形造型）
+                    导出本门店「格位绑品清单 Excel」（含每格独立长×高×深与体积）
                   </div>
                   <div>
-                    导出的空白表与当前门店 3D 货架层列完全一致，填完打秤码后再导回即可自动还原定制空间布局。
+                    导出的清单逐行列出每个 3D 格位编号与尺寸，只需在「打秤码」列填码（也可顺手改宽/高/深 cm）再导回即可精确还原并按体积算坪效。
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -282,7 +294,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                     className="min-h-[34px] px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    导出本门店空白绑品模板 (.xlsx)
+                    导出本门店空白绑品清单 (.xlsx)
                   </button>
                   <button
                     type="button"
@@ -294,7 +306,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                     className="min-h-[34px] px-3 py-1.5 text-xs font-medium text-[#1D4ED8] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
-                    导出当前已绑品表 (.xlsx)
+                    导出当前已绑品清单 (.xlsx)
                   </button>
                   <button
                     type="button"
@@ -316,21 +328,27 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                 />
                 <FileSpreadsheet className="w-7 h-7 text-slate-400 mx-auto mb-1.5" />
                 <div className="text-sm font-medium text-slate-900">
-                  点击上传已填好的棚格图 Excel（.xlsx / .xls）
+                  点击上传已填好的绑品清单或棚格图 Excel（.xlsx / .xls）
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  自动读取 _layout 空间坐标与圆形/弧形造型；无 _layout 的旧表也能兼容自动排版
+                  支持新式「格位绑品清单」与旧式矩阵棚格表，自动识别每层不同格数、单格长宽高与 _layout 3D 坐标
                 </div>
               </label>
 
               {layoutPreview && (
                 <div className="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-900">
-                      解析预览：{layoutPreview.fileName}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-xs font-semibold text-slate-900 truncate">
+                        解析预览：{layoutPreview.fileName}
+                      </span>
+                      <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#1D4ED8] shrink-0">
+                        {layoutPreview.importFormat === 'list' ? '清单式绑品表' : '矩阵式棚格图'}
+                      </span>
+                    </div>
                     <span className="text-xs font-mono text-slate-600">
-                      {layoutPreview.shelves.length} 组货架 · {layoutPreview.cells.length} 缸
+                      {layoutPreview.shelves.length} 组货架 · {layoutPreview.cells.length} 格 ·{' '}
+                      {formatVolumeM3(layoutPreview.totalVolumeM3)}
                     </span>
                   </div>
 
@@ -343,15 +361,15 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                       {layoutPreview.roundOrArcCount > 0
                         ? `，含 ${layoutPreview.roundOrArcCount} 组圆形/弧形货架`
                         : ''}
-                      ），导入后将精确还原 3D 位置与造型。
+                      ），导入后将精确还原 3D 位置、分层长宽高与造型。
                     </div>
                   )}
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                     <div className="p-2.5 bg-slate-50 rounded-lg">
-                      <div className="text-slate-500">合并区域展开</div>
+                      <div className="text-slate-500">总陈列体积</div>
                       <div className="font-mono font-semibold text-slate-900 mt-0.5">
-                        {layoutPreview.mergedRegionCount} 处
+                        {formatVolumeM3(layoutPreview.totalVolumeM3)}
                       </div>
                     </div>
                     <div className="p-2.5 bg-slate-50 rounded-lg">
@@ -718,6 +736,39 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                 />
               </label>
 
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">默认空间换算口径</div>
+                    <div className="text-[11px] text-slate-500">
+                      推荐按每格真实体积（长×高×深）计算空间占比与单方产出，兼容阶梯式异形格货架
+                    </div>
+                  </div>
+                  <div className="inline-flex bg-white border border-slate-200 p-0.5 rounded-lg">
+                    {(
+                      [
+                        ['volume', '按体积 (m³)'],
+                        ['area', '按面积 (㎡)'],
+                        ['count', '按格数'],
+                      ] as [MetricWeightMode, string][]
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setWeightMode(mode)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                          weightMode === mode
+                            ? 'bg-[#1D4ED8] text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
               <label className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
                 <div>
                   <div className="text-xs font-semibold text-slate-900">有缸无销售标红</div>
@@ -736,7 +787,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
               {categories.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-slate-800">
-                    手工指定品类目标占比（可选，留空按实际缸数面积占比计算）
+                    手工指定品类目标占比（可选，留空按当前口径实际空间占比计算）
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {categories.map((cat) => (
@@ -829,6 +880,7 @@ export const DataManageModal: React.FC<DataManageModalProps> = ({
                         description: storeDesc.trim(),
                         config: {
                           ...storeMeta.config,
+                          weightMode,
                           threshold: Math.max(0.05, Math.min(0.8, thresholdPct / 100)),
                           zeroSalesAsRed,
                           categoryTargets,

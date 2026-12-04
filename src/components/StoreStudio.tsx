@@ -36,6 +36,7 @@ import { calculateEfficiencyReport } from '../domain/efficiency';
 import { exportStoreBindingExcel } from '../domain/excelParser';
 import {
   DEFAULT_FLOORPLAN,
+  getShelfGeometryMetrics,
   getShelfRadius,
   getShelfSweepAngle,
   normalizeShelfShape,
@@ -58,6 +59,7 @@ import type {
   StoreBundle,
   StoreFloorplan,
 } from '../types/store';
+import { ShelfDimensionConfigurator } from './ShelfDimensionConfigurator';
 import { FileDownloadGuideModal } from './FileDownloadGuideModal';
 import { StoreScene3D } from './StoreScene3D';
 import sampleAtriumUrl from '../assets/images/atrium_round_floorplan_1796132857328.jpg';
@@ -2745,9 +2747,9 @@ export const StoreStudio: React.FC<StoreStudioProps> = ({
                     }
 
                     // Rectangular Shelf
-                    const gap = 0.04;
-                    const w = shelf.cols * shelf.binWidth + (shelf.cols - 1) * gap + 0.14;
-                    const d = shelf.binDepth + 0.1;
+                    const sMetrics = getShelfGeometryMetrics(shelf);
+                    const w = sMetrics.maxDisplayWidth + 0.14;
+                    const d = sMetrics.maxDepth + 0.1;
 
                     return (
                       <g
@@ -3150,15 +3152,15 @@ export const StoreStudio: React.FC<StoreStudioProps> = ({
             </div>
           ) : (
             <div className="space-y-3 text-xs">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-900">货架属性编辑</span>
-                <span className="font-mono text-[11px] text-[#1D4ED8] font-semibold">
-                  {selectedShelf.rows * selectedShelf.cols} 缸
+                <span className="font-mono text-[11px] text-slate-500">
+                  {selectedShelf.shelfId}
                 </span>
               </div>
 
               <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-slate-500">货架名称（即导出 Excel Sheet 名）</span>
+                <span className="text-[11px] text-slate-500">货架名称（即导出清单/Sheet 名）</span>
                 <input
                   type="text"
                   value={selectedShelf.name}
@@ -3220,51 +3222,14 @@ export const StoreStudio: React.FC<StoreStudioProps> = ({
                 </label>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-slate-500">层数 (1~8)</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={8}
-                    value={selectedShelf.rows}
-                    onChange={(e) =>
-                      updateShelf(
-                        selectedShelf.shelfId,
-                        { rows: Math.max(1, Math.min(8, Math.round(Number(e.target.value) || 1))) },
-                        true
-                      )
-                    }
-                    className="h-8 px-2 font-mono border border-slate-200 rounded-lg"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-slate-500">
-                    {normalizeShelfShape(selectedShelf.shape) === 'rect'
-                      ? '列数 (1~16)'
-                      : '扇区数 (3~16)'}
-                  </span>
-                  <input
-                    type="number"
-                    min={normalizeShelfShape(selectedShelf.shape) === 'rect' ? 1 : 3}
-                    max={16}
-                    value={selectedShelf.cols}
-                    onChange={(e) =>
-                      updateShelf(
-                        selectedShelf.shelfId,
-                        {
-                          cols: Math.max(
-                            normalizeShelfShape(selectedShelf.shape) === 'rect' ? 1 : 3,
-                            Math.min(16, Math.round(Number(e.target.value) || 4))
-                          ),
-                        },
-                        true
-                      )
-                    }
-                    className="h-8 px-2 font-mono border border-slate-200 rounded-lg"
-                  />
-                </label>
-              </div>
+              {/* 3-Level Progressive Disclosure: Shelf Init -> Interactive Elevation -> Per-Row / Per-Cell L×W×H */}
+              <ShelfDimensionConfigurator
+                shelf={selectedShelf}
+                onUpdateShelf={(patch, recordHistory) =>
+                  updateShelf(selectedShelf.shelfId, patch, recordHistory)
+                }
+                onNotify={(text) => setNotice({ type: 'ok', text })}
+              />
 
               {/* Radius & Sweep controls for round / arc */}
               {normalizeShelfShape(selectedShelf.shape) !== 'rect' && (
@@ -3412,58 +3377,6 @@ export const StoreStudio: React.FC<StoreStudioProps> = ({
                 </div>
               </div>
 
-              {/* Bin Dimensions */}
-              <div className="grid grid-cols-3 gap-1.5 pt-1">
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-slate-500">单缸宽(m)</span>
-                  <input
-                    type="number"
-                    min={0.3}
-                    max={1.2}
-                    step={0.02}
-                    value={selectedShelf.binWidth}
-                    onChange={(e) =>
-                      updateShelf(selectedShelf.shelfId, {
-                        binWidth: Math.max(0.3, Math.min(1.2, Number(e.target.value) || 0.62)),
-                      })
-                    }
-                    className="h-7 px-1.5 font-mono border border-slate-200 rounded-md"
-                  />
-                </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-slate-500">单缸高(m)</span>
-                  <input
-                    type="number"
-                    min={0.28}
-                    max={0.75}
-                    step={0.02}
-                    value={selectedShelf.binHeight}
-                    onChange={(e) =>
-                      updateShelf(selectedShelf.shelfId, {
-                        binHeight: Math.max(0.28, Math.min(0.75, Number(e.target.value) || 0.44)),
-                      })
-                    }
-                    className="h-7 px-1.5 font-mono border border-slate-200 rounded-md"
-                  />
-                </label>
-                <label className="flex flex-col gap-0.5">
-                  <span className="text-[10px] text-slate-500">单缸深(m)</span>
-                  <input
-                    type="number"
-                    min={0.3}
-                    max={0.85}
-                    step={0.02}
-                    value={selectedShelf.binDepth}
-                    onChange={(e) =>
-                      updateShelf(selectedShelf.shelfId, {
-                        binDepth: Math.max(0.3, Math.min(0.85, Number(e.target.value) || 0.52)),
-                      })
-                    }
-                    className="h-7 px-1.5 font-mono border border-slate-200 rounded-md"
-                  />
-                </label>
-              </div>
-
               {/* Duplicate & Delete Actions */}
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200">
                 <button
@@ -3490,16 +3403,16 @@ export const StoreStudio: React.FC<StoreStudioProps> = ({
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-600 space-y-1">
             <div className="font-semibold text-slate-800 flex items-center gap-1">
               <Check className="w-3.5 h-3.5 text-[#059669]" />
-              建底图 → 绑商品 闭环流程
+              3D 棚格 → 清单绑品 → 体积坪效 闭环
             </div>
             <p>
-              1. 用 AI 识图、3ds Max 底模或拖放组件完成本门店 3D 空间建模；
+              1. 3D 构建棚格：支持每层不同格数与长宽高（如顶3/中5/底2大高深格）；
             </p>
             <p>
-              2. 点击顶部「导出空白绑品 Excel」发给营运人员填入打秤码；
+              2. 导出「清单式 Excel 绑品表」：每格自带唯一格位号与体积，填入打秤码导回；
             </p>
             <p>
-              3. 保存后回到品效工作台导入填好的 Excel，自动还原精确 3D 造型与热力。
+              3. 系统自动形成比例棚格图 + 格位体积列表，并默认按体积占比换算坪效。
             </p>
           </div>
         </aside>

@@ -4,13 +4,16 @@ import {
   formatCurrency,
   formatIndex,
   formatPercent,
+  formatVolume,
   HEAT_META,
+  WEIGHT_MODE_META,
 } from '../domain/efficiency';
 import type {
   BaseMode,
   DateRangePreset,
   EfficiencyReport,
   HeatLevel,
+  MetricWeightMode,
   SkuMetrics,
 } from '../types/store';
 
@@ -20,6 +23,7 @@ interface AnalyticsPanelProps {
   dateFrom: string;
   dateTo: string;
   baseMode: BaseMode;
+  weightMode: MetricWeightMode;
   threshold: number;
   heatFilter: HeatLevel | 'all';
   selectedCategory: string | null;
@@ -28,6 +32,7 @@ interface AnalyticsPanelProps {
   onDatePresetChange: (preset: DateRangePreset) => void;
   onCustomDateChange: (from: string, to: string) => void;
   onBaseModeChange: (mode: BaseMode) => void;
+  onWeightModeChange: (mode: MetricWeightMode) => void;
   onThresholdChange: (threshold: number) => void;
   onHeatFilterChange: (filter: HeatLevel | 'all') => void;
   onSelectCategory: (category: string | null) => void;
@@ -40,6 +45,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   dateFrom,
   dateTo,
   baseMode,
+  weightMode,
   threshold,
   heatFilter,
   selectedCategory,
@@ -47,11 +53,13 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
   onDatePresetChange,
   onCustomDateChange,
   onBaseModeChange,
+  onWeightModeChange,
   onThresholdChange,
   onHeatFilterChange,
   onSelectCategory,
   onSelectSkuRow,
 }) => {
+  const weightMeta = WEIGHT_MODE_META[weightMode];
   const [searchQuery, setSearchQuery] = useState('');
   const [showThresholdPanel, setShowThresholdPanel] = useState(false);
   const [activeTab, setActiveTab] = useState<'sku' | 'category'>('sku');
@@ -79,10 +87,12 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
       {/* Compact Overview Metrics Strip */}
       <div className="shrink-0 grid grid-cols-3 divide-x divide-slate-200 border-b border-slate-200 bg-[#FAFBFC]">
         <div className="px-3.5 py-2.5">
-          <div className="text-[11px] text-slate-500">已绑定缸格</div>
-          <div className="mt-0.5 text-base font-semibold font-mono tabular-nums text-slate-900">
-            {report.totalBoundCells}
-            <span className="text-xs font-normal text-slate-400">/{report.totalSlots}</span>
+          <div className="text-[11px] text-slate-500">已绑体积 / 格数</div>
+          <div className="mt-0.5 text-sm font-semibold font-mono tabular-nums text-slate-900 leading-tight">
+            {report.totalBoundVolumeM3.toFixed(2)}m³
+            <span className="text-[11px] font-normal text-slate-400 ml-1">
+              ({report.totalBoundCells}/{report.totalSlots})
+            </span>
           </div>
         </div>
         <div className="px-3.5 py-2.5">
@@ -235,7 +245,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                 key={key}
                 type="button"
                 onClick={() => onHeatFilterChange(key)}
-                className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   heatFilter === key
                     ? key === 'red'
                       ? 'bg-[#FEF2F2] text-[#B91C1C] shadow-xs'
@@ -244,6 +254,33 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                       : key === 'green'
                       ? 'bg-[#ECFDF5] text-[#047857] shadow-xs'
                       : 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Row 3: Space Weighting Basis (Volume m³ / Face Area m² / Cell Count) */}
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-slate-500 font-medium whitespace-nowrap">坪效换算口径</span>
+          <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg">
+            {(
+              [
+                ['volume', '按体积(m³)'],
+                ['area', '按面积(㎡)'],
+                ['count', '按格数'],
+              ] as [MetricWeightMode, string][]
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onWeightModeChange(mode)}
+                className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  weightMode === mode
+                    ? 'bg-white text-[#1D4ED8] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -292,7 +329,7 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
             activeTab === 'category' ? 'text-[#1D4ED8]' : 'text-slate-500 hover:text-slate-900'
           }`}
         >
-          品类面积对比 ({report.categories.length})
+          品类{weightMode === 'volume' ? '体积' : weightMode === 'area' ? '面积' : '格数'}对比 ({report.categories.length})
           {activeTab === 'category' && (
             <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#1D4ED8]" />
           )}
@@ -305,8 +342,8 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
           <div className="divide-y divide-slate-100">
             <div className="grid grid-cols-12 px-3.5 py-2 text-[11px] font-medium text-slate-500 bg-slate-50/70">
               <span className="col-span-3">品类</span>
-              <span className="col-span-2 text-right">缸数</span>
-              <span className="col-span-2 text-right">面积%</span>
+              <span className="col-span-2 text-right">体积</span>
+              <span className="col-span-2 text-right">{weightMeta.shareLabel}</span>
               <span className="col-span-2 text-right">销售%</span>
               <span className="col-span-3 text-right">指数 / 状态</span>
             </div>
@@ -332,9 +369,12 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                       {formatCurrency(cat.salesAmount)}
                     </div>
                   </div>
-                  <span className="col-span-2 text-right text-xs font-mono tabular-nums text-slate-700">
-                    {cat.cellCount}缸
-                  </span>
+                  <div className="col-span-2 text-right">
+                    <div className="text-xs font-mono tabular-nums text-slate-700">
+                      {formatVolume(cat.volumeM3)}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-400">{cat.cellCount}格</div>
+                  </div>
                   <span className="col-span-2 text-right text-xs font-mono tabular-nums text-slate-600">
                     {formatPercent(cat.areaShare)}
                   </span>
@@ -416,10 +456,12 @@ export const AnalyticsPanel: React.FC<AnalyticsPanelProps> = ({
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
                           <span>{sku.category}</span>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{sku.cellCount}缸</span>
+                          <span className="font-mono tabular-nums">
+                            {formatVolume(sku.volumeM3)}({sku.cellCount}格)
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums">
-                            面{formatPercent(areaPct)} / 销{formatPercent(salesPct)}
+                            {weightMeta.unitLabel}{formatPercent(areaPct)} / 销{formatPercent(salesPct)}
                           </span>
                         </div>
                       </div>

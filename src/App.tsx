@@ -69,6 +69,7 @@ import type {
   DateRangePreset,
   HeatLevel,
   ImportBatch,
+  MetricWeightMode,
   Sku,
   SkuMetrics,
   StoreBundle,
@@ -141,6 +142,9 @@ export default function App() {
   const [dateFrom, setDateFrom] = useState(() => offsetDateISO(today, -6));
   const [dateTo, setDateTo] = useState(today);
   const [baseMode, setBaseMode] = useState<BaseMode>('all');
+  const [weightMode, setWeightMode] = useState<MetricWeightMode>(
+    () => bundle.meta.config.weightMode ?? 'volume'
+  );
   const [threshold, setThreshold] = useState(0.2);
   const [heatFilter, setHeatFilter] = useState<HeatLevel | 'all'>('all');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -245,6 +249,7 @@ export default function App() {
   // Keep filter configs synced when switching active store
   useEffect(() => {
     setBaseMode(bundle.meta.config.baseMode ?? 'all');
+    setWeightMode(bundle.meta.config.weightMode ?? 'volume');
     setThreshold(bundle.meta.config.threshold ?? 0.2);
     setSelectedSkuCode(null);
     setSelectedCategory(null);
@@ -334,6 +339,7 @@ export default function App() {
     const activeConfig: StoreConfig = {
       ...bundle.meta.config,
       baseMode,
+      weightMode,
       threshold,
     };
     return calculateEfficiencyReport({
@@ -352,6 +358,7 @@ export default function App() {
     bundle.sales,
     bundle.meta.config,
     baseMode,
+    weightMode,
     threshold,
     dateFrom,
     dateTo,
@@ -543,9 +550,29 @@ export default function App() {
     }
   };
 
-  // Commit Layout Excel Import (supports custom _layout 3D coordinates & round/arc shapes!)
+  // Commit Layout Excel Import (supports list-based binding Excel & custom _layout 3D coordinates)
   const handleCommitLayoutImport = async (preview: LayoutImportPreview) => {
     const existingMap = new Map(bundle.layout.skus.map((s) => [s.code, s]));
+    if (preview.discoveredSkus) {
+      for (const sku of preview.discoveredSkus) {
+        const curr = existingMap.get(sku.code);
+        if (!curr) {
+          existingMap.set(sku.code, sku);
+        } else {
+          existingMap.set(sku.code, {
+            code: curr.code,
+            name:
+              curr.name && curr.name !== curr.code
+                ? curr.name
+                : sku.name || curr.name || curr.code,
+            category:
+              curr.category && curr.category !== '未分类'
+                ? curr.category
+                : sku.category || curr.category || '未分类',
+          });
+        }
+      }
+    }
     for (const code of preview.discoveredSkuCodes) {
       if (!existingMap.has(code)) {
         existingMap.set(code, { code, name: code, category: '未分类' });
@@ -759,6 +786,9 @@ export default function App() {
       });
     }
     setThreshold(updates.config.threshold);
+    if (updates.config.weightMode) {
+      setWeightMode(updates.config.weightMode);
+    }
   };
 
   const handleTogglePublicShare = async (enabled: boolean) => {
@@ -1130,6 +1160,7 @@ export default function App() {
                   <BinDetailDrawer
                     editMode={false}
                     baseMode={baseMode}
+                    weightMode={weightMode}
                     selectedSku={selectedSkuMetrics}
                     selectedCellIds={selectedCellIds}
                     pendingChangeCount={0}
@@ -1154,6 +1185,7 @@ export default function App() {
                 <BinDetailDrawer
                   editMode={true}
                   baseMode={baseMode}
+                  weightMode={weightMode}
                   selectedSku={null}
                   selectedCellIds={selectedCellIds}
                   pendingChangeCount={pendingChangeCount}
@@ -1308,6 +1340,7 @@ export default function App() {
                 dateFrom={dateFrom}
                 dateTo={dateTo}
                 baseMode={baseMode}
+                weightMode={weightMode}
                 threshold={threshold}
                 heatFilter={heatFilter}
                 selectedCategory={selectedCategory}
@@ -1320,6 +1353,7 @@ export default function App() {
                   setDateTo(t);
                 }}
                 onBaseModeChange={setBaseMode}
+                onWeightModeChange={setWeightMode}
                 onThresholdChange={setThreshold}
                 onHeatFilterChange={setHeatFilter}
                 onSelectCategory={setSelectedCategory}

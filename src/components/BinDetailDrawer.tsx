@@ -12,13 +12,16 @@ import {
   formatCurrency,
   formatIndex,
   formatPercent,
+  formatVolume,
   HEAT_META,
+  WEIGHT_MODE_META,
 } from '../domain/efficiency';
-import type { BaseMode, Sku, SkuMetrics } from '../types/store';
+import type { BaseMode, MetricWeightMode, Sku, SkuMetrics } from '../types/store';
 
 interface BinDetailDrawerProps {
   editMode: boolean;
   baseMode: BaseMode;
+  weightMode: MetricWeightMode;
   selectedSku: SkuMetrics | null;
   selectedCellIds: Set<string>;
   pendingChangeCount: number;
@@ -35,6 +38,7 @@ interface BinDetailDrawerProps {
 export const BinDetailDrawer: React.FC<BinDetailDrawerProps> = ({
   editMode,
   baseMode,
+  weightMode,
   selectedSku,
   selectedCellIds,
   pendingChangeCount,
@@ -219,6 +223,7 @@ export const BinDetailDrawer: React.FC<BinDetailDrawerProps> = ({
   if (!selectedSku) return null;
 
   const meta = HEAT_META[selectedSku.heatLevel];
+  const weightMeta = WEIGHT_MODE_META[weightMode];
   const areaShare =
     baseMode === 'category' ? selectedSku.categoryAreaShare : selectedSku.areaShare;
   const salesShare =
@@ -236,12 +241,14 @@ export const BinDetailDrawer: React.FC<BinDetailDrawerProps> = ({
               {meta.label}
             </span>
           </div>
-          <div className="mt-0.5 text-xs text-slate-500 flex items-center gap-1.5">
+          <div className="mt-0.5 text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
             <span className="font-mono">{selectedSku.code}</span>
             <span aria-hidden="true">·</span>
             <span>{selectedSku.category}</span>
             <span aria-hidden="true">·</span>
-            <span>{baseMode === 'category' ? '品类内基准' : '全场基准'}</span>
+            <span>
+              {baseMode === 'category' ? '品类内' : '全场'} · {weightMeta.shortLabel}
+            </span>
           </div>
         </div>
         <button
@@ -263,9 +270,9 @@ export const BinDetailDrawer: React.FC<BinDetailDrawerProps> = ({
           </div>
         </div>
         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
-          <div className="text-[11px] text-slate-500">占缸 / 面积%</div>
+          <div className="text-[11px] text-slate-500">占用体积 / {weightMeta.shareLabel}</div>
           <div className="mt-0.5 text-sm font-mono font-semibold tabular-nums text-slate-900">
-            {selectedSku.cellCount}缸 · {formatPercent(areaShare)}
+            {formatVolume(selectedSku.volumeM3)} · {formatPercent(areaShare)}
           </div>
         </div>
         <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
@@ -276,13 +283,13 @@ export const BinDetailDrawer: React.FC<BinDetailDrawerProps> = ({
         </div>
       </div>
 
-      <div className="mt-2.5 flex items-center justify-between text-xs text-slate-600 px-1">
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 text-xs text-slate-600 px-1">
         <span>
           区间销售额：<strong className="font-mono tabular-nums text-slate-900">{formatCurrency(selectedSku.salesAmount)}</strong>
         </span>
         <span>
-          每缸产出：<strong className="font-mono tabular-nums text-slate-900">
-            {selectedSku.salesPerCell !== null ? formatCurrency(selectedSku.salesPerCell) : '—'}
+          单方产出：<strong className="font-mono tabular-nums text-slate-900">
+            {selectedSku.salesPerM3 !== null ? `${formatCurrency(selectedSku.salesPerM3)}/m³` : '—'}
           </strong>
         </span>
       </div>
@@ -297,11 +304,13 @@ export const BinDetailDrawer: React.FC<BinDetailDrawerProps> = ({
                 key={p.shelfId}
                 type="button"
                 onClick={() => onFocusShelf(p.shelfId)}
-                className="min-h-[32px] px-2.5 py-1 text-xs bg-slate-100 hover:bg-[#EFF6FF] hover:text-[#1D4ED8] text-slate-700 rounded-lg transition-colors inline-flex items-center gap-1"
+                className="min-h-[32px] px-2.5 py-1 text-xs bg-slate-100 hover:bg-[#EFF6FF] hover:text-[#1D4ED8] text-slate-700 rounded-lg transition-colors inline-flex items-center gap-1 cursor-pointer"
               >
                 <MapPin className="w-3 h-3" />
                 <span>{p.shelfName}</span>
-                <span className="font-mono text-[11px] text-slate-500">{p.cellCount}缸</span>
+                <span className="font-mono text-[11px] text-slate-500">
+                  {p.cellCount}格 · {formatVolume(p.volumeM3)}
+                </span>
               </button>
             ))}
           </div>

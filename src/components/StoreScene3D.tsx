@@ -8,6 +8,7 @@ import {
   computeCellLocalTransform,
   DEFAULT_FLOORPLAN,
   getShelfFootprintHalfExtents,
+  getShelfGeometryMetrics,
   getShelfRadius,
   getShelfSweepAngle,
   normalizeShelfShape,
@@ -1021,18 +1022,17 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
       cellsByShelf.set(c.shelfId, arr);
     }
 
-    const gap = 0.04;
     const kickHeight = 0.24;
     const deckThickness = 0.032;
-    const tierStepExtra = 0.06;
 
     for (const shelf of shelves) {
       const shape = normalizeShelfShape(shelf.shape);
+      const metrics = getShelfGeometryMetrics(shelf);
       const shelfGroup = new THREE.Group();
       shelfGroup.position.set(shelf.posX, shelf.posY, shelf.posZ);
       shelfGroup.rotation.y = shelf.rotationY;
 
-      const totalH = kickHeight + shelf.rows * (shelf.binHeight + tierStepExtra) + 0.24;
+      const totalH = metrics.totalHeight;
       const isShelfSelected = Boolean(studioMode && selectedShelfId === shelf.shelfId);
       const accentColor =
         shape === 'round'
@@ -1046,8 +1046,8 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
           : '#0EA5E9';
 
       if (shape === 'rect') {
-        const totalW = shelf.cols * shelf.binWidth + (shelf.cols - 1) * gap + 0.14;
-        const depth = shelf.binDepth + 0.1;
+        const totalW = metrics.maxDisplayWidth + 0.14;
+        const depth = metrics.maxDepth + 0.1;
 
         const plinth = new THREE.Mesh(
           new THREE.BoxGeometry(totalW, kickHeight, depth),
@@ -1063,64 +1063,84 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
         }
         shelfGroup.add(plinth);
 
-        const uprightGeo = new THREE.BoxGeometry(0.055, totalH, depth * 0.92);
+        const topTier = metrics.tiers[0];
+        const isTaperedPyramid =
+          metrics.tiers.length > 1 &&
+          metrics.tiers.some((t) => t.rowDisplayWidth < metrics.maxDisplayWidth - 0.14);
+
+        const uprightDepth = Math.min(
+          depth * 0.92,
+          Math.max(0.28, (topTier?.tierDepth ?? shelf.binDepth) + 0.08)
+        );
+        const uprightGeo = new THREE.BoxGeometry(0.055, totalH, uprightDepth);
         const uprightMat = new THREE.MeshStandardMaterial({
           color: '#94A3B8',
           metalness: 0.78,
           roughness: 0.28,
         });
+        const uprightZ = -depth / 2 + uprightDepth / 2 + 0.01;
+        const uprightSpanW = isTaperedPyramid
+          ? Math.max(0.8, (topTier?.rowDisplayWidth ?? metrics.maxDisplayWidth) + 0.1)
+          : totalW;
         const leftUpright = new THREE.Mesh(uprightGeo, uprightMat);
-        leftUpright.position.set(-totalW / 2 + 0.028, totalH / 2, -0.02);
+        leftUpright.position.set(-uprightSpanW / 2 + 0.028, totalH / 2, uprightZ);
         leftUpright.castShadow = !eng.isSoftwareGl;
         shelfGroup.add(leftUpright);
 
         const rightUpright = new THREE.Mesh(uprightGeo.clone(), uprightMat.clone());
-        rightUpright.position.set(totalW / 2 - 0.028, totalH / 2, -0.02);
+        rightUpright.position.set(uprightSpanW / 2 - 0.028, totalH / 2, uprightZ);
         rightUpright.castShadow = !eng.isSoftwareGl;
         shelfGroup.add(rightUpright);
 
         const backBoard = new THREE.Mesh(
-          new THREE.BoxGeometry(totalW - 0.06, totalH - 0.06, 0.035),
+          new THREE.BoxGeometry(uprightSpanW - 0.06, totalH - 0.06, 0.035),
           new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.85, metalness: 0.02 })
         );
         backBoard.position.set(0, totalH / 2, -depth / 2 + 0.02);
         backBoard.receiveShadow = true;
         shelfGroup.add(backBoard);
 
-        for (let r = 0; r < shelf.rows; r++) {
-          const deckY = kickHeight + r * (shelf.binHeight + tierStepExtra);
+        for (const tier of metrics.tiers) {
+          const deckY = tier.deckY;
+          const deckW = isTaperedPyramid
+            ? Math.min(totalW - 0.04, Math.max(0.6, tier.rowDisplayWidth + 0.08))
+            : totalW - 0.08;
+          const deckD = Math.min(depth - 0.04, tier.tierDepth + 0.06);
+          const deckZ = -depth / 2 + 0.035 + deckD / 2;
           const deck = new THREE.Mesh(
-            new THREE.BoxGeometry(totalW - 0.08, deckThickness, depth - 0.04),
+            new THREE.BoxGeometry(deckW, deckThickness, deckD),
             new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.58, metalness: 0.04 })
           );
-          deck.position.set(0, deckY - deckThickness / 2, 0.01);
+          deck.position.set(0, deckY - deckThickness / 2, deckZ);
           deck.receiveShadow = true;
           shelfGroup.add(deck);
 
           const rail = new THREE.Mesh(
-            new THREE.BoxGeometry(totalW - 0.08, 0.034, 0.016),
+            new THREE.BoxGeometry(deckW, 0.034, 0.016),
             new THREE.MeshStandardMaterial({ color: '#CBD5E1', metalness: 0.65, roughness: 0.3 })
           );
-          rail.position.set(0, deckY - deckThickness / 2, depth / 2 - 0.008);
+          rail.position.set(0, deckY - deckThickness / 2, deckZ + deckD / 2 - 0.008);
           shelfGroup.add(rail);
         }
 
+        const topDeckW = isTaperedPyramid
+          ? Math.min(totalW + 0.02, Math.max(0.8, (topTier?.rowDisplayWidth ?? metrics.maxDisplayWidth) + 0.14))
+          : totalW + 0.02;
+        const topDeckD = Math.min(depth, (topTier?.tierDepth ?? shelf.binDepth) + 0.1);
+        const capZ = -depth / 2 + topDeckD / 2;
         const cap = new THREE.Mesh(
-          new THREE.BoxGeometry(totalW + 0.02, 0.05, depth + 0.02),
+          new THREE.BoxGeometry(topDeckW, 0.05, topDeckD + 0.02),
           new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.5, metalness: 0.25 })
         );
-        cap.position.set(0, totalH - 0.025, 0);
+        cap.position.set(0, totalH - 0.025, capZ);
         shelfGroup.add(cap);
 
-        const typeText =
-          shelf.type === 'wall'
-            ? `靠墙架 · ${shelf.rows}层×${shelf.cols}列`
-            : shelf.type === 'endcap'
-            ? `端头架 · ${shelf.rows}层×${shelf.cols}列`
-            : `中岛柜 · ${shelf.rows}层×${shelf.cols}列`;
+        const roleLabel =
+          shelf.type === 'wall' ? '靠墙架' : shelf.type === 'endcap' ? '端头架' : '中岛柜';
+        const typeText = `${roleLabel} · ${shelf.rows}层(${metrics.totalCells}格) · ${metrics.totalVolumeM3.toFixed(2)}m³`;
         const signTex = createHeaderSignTexture(shelf.name, typeText, accentColor, eng.maxAnisotropy);
         const headerBox = new THREE.Mesh(
-          new THREE.BoxGeometry(totalW - 0.02, 0.26, 0.05),
+          new THREE.BoxGeometry(Math.max(1.1, topDeckW - 0.04), 0.26, 0.05),
           [
             new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.6 }),
             new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.6 }),
@@ -1130,7 +1150,7 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
             new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.6 }),
           ]
         );
-        headerBox.position.set(0, totalH + 0.13, depth / 2 - 0.03);
+        headerBox.position.set(0, totalH + 0.13, capZ + topDeckD / 2 - 0.02);
         shelfGroup.add(headerBox);
 
         if (isShelfSelected) {
@@ -1143,8 +1163,8 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
         }
       } else if (shape === 'round') {
         const outerR = getShelfRadius(shelf);
-        const binD = Math.min(shelf.binDepth, Math.max(0.32, outerR * 0.42));
-        const coreR = Math.max(0.24, outerR - binD - 0.06);
+        const maxRadialD = Math.min(metrics.maxDepth, Math.max(0.32, outerR * 0.48));
+        const coreR = Math.max(0.24, outerR - maxRadialD);
 
         // 1. Cylindrical Charcoal Kickplate Plinth
         const plinth = new THREE.Mesh(
@@ -1171,11 +1191,13 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
         coreCol.receiveShadow = true;
         shelfGroup.add(coreCol);
 
-        // 3. Circular Tier Decks + Metallic Price Edge Rings
-        for (let r = 0; r < shelf.rows; r++) {
-          const deckY = kickHeight + r * (shelf.binHeight + tierStepExtra);
+        // 3. Stepped Circular Tier Decks + Metallic Price Edge Rings
+        for (const tier of metrics.tiers) {
+          const deckY = tier.deckY;
+          const tierBinD = Math.min(tier.tierDepth, Math.max(0.26, outerR * 0.52));
+          const tierDeckR = Math.min(outerR + 0.04, coreR + tierBinD + 0.03);
           const deck = new THREE.Mesh(
-            new THREE.CylinderGeometry(outerR + 0.02, outerR + 0.02, deckThickness, 48),
+            new THREE.CylinderGeometry(tierDeckR, tierDeckR, deckThickness, 48),
             new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.56, metalness: 0.04 })
           );
           deck.position.set(0, deckY - deckThickness / 2, 0);
@@ -1183,7 +1205,7 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
           shelfGroup.add(deck);
 
           const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(outerR + 0.025, 0.015, 10, 48),
+            new THREE.TorusGeometry(tierDeckR + 0.005, 0.015, 10, 48),
             new THREE.MeshStandardMaterial({ color: '#94A3B8', metalness: 0.72, roughness: 0.26 })
           );
           ring.rotation.x = Math.PI / 2;
@@ -1201,7 +1223,7 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
 
         const signTex = createHeaderSignTexture(
           shelf.name,
-          `360° 圆形岛台 · ${shelf.rows}层×${shelf.cols}扇区`,
+          `360° 圆形岛台 · ${shelf.rows}层(${metrics.totalCells}格) · ${metrics.totalVolumeM3.toFixed(2)}m³`,
           accentColor,
           eng.maxAnisotropy
         );
@@ -1238,8 +1260,8 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
           typeof shelf.startAngle === 'number' && Number.isFinite(shelf.startAngle)
             ? shelf.startAngle
             : -sweep / 2;
-        const binD = Math.min(shelf.binDepth, Math.max(0.32, outerR * 0.42));
-        const coreR = Math.max(0.2, outerR - binD - 0.06);
+        const maxRadialD = Math.min(metrics.maxDepth, Math.max(0.32, outerR * 0.48));
+        const coreR = Math.max(0.2, outerR - maxRadialD);
 
         const plinth = new THREE.Mesh(
           new THREE.CylinderGeometry(outerR + 0.04, outerR + 0.06, kickHeight, 36, 1, false, startA, sweep),
@@ -1274,12 +1296,14 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
           shelfGroup.add(post);
         }
 
-        for (let r = 0; r < shelf.rows; r++) {
-          const deckY = kickHeight + r * (shelf.binHeight + tierStepExtra);
+        for (const tier of metrics.tiers) {
+          const deckY = tier.deckY;
+          const tierBinD = Math.min(tier.tierDepth, Math.max(0.26, outerR * 0.52));
+          const tierDeckR = Math.min(outerR + 0.04, coreR + tierBinD + 0.03);
           const deck = new THREE.Mesh(
             new THREE.CylinderGeometry(
-              outerR + 0.02,
-              outerR + 0.02,
+              tierDeckR,
+              tierDeckR,
               deckThickness,
               36,
               1,
@@ -1303,7 +1327,7 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
 
         const signTex = createHeaderSignTexture(
           shelf.name,
-          `弧形端头 · ${shelf.rows}层×${shelf.cols}扇区`,
+          `弧形端头 · ${shelf.rows}层(${metrics.totalCells}格) · ${metrics.totalVolumeM3.toFixed(2)}m³`,
           accentColor,
           eng.maxAnisotropy
         );
@@ -1338,12 +1362,12 @@ export const StoreScene3D: React.FC<StoreScene3DProps> = ({
         }
       }
 
-      // Clickable Acrylic Snack Bin Modules (unified across rect, round, arc!)
+      // Clickable Acrylic Snack Bin Modules (unified across rect, round, arc, & variable tiers!)
       const shelfCells = cellsByShelf.get(shelf.shelfId) ?? [];
       for (const cell of shelfCells) {
         const tf = computeCellLocalTransform(shelf, cell.row, cell.col);
         const binW = tf.effectiveBinWidth;
-        const binH = shelf.binHeight;
+        const binH = tf.effectiveBinHeight;
         const binD = tf.effectiveBinDepth;
 
         const binGroup = new THREE.Group();

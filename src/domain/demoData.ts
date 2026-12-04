@@ -6,7 +6,11 @@ import type {
   StoreBundle,
   StoreFloorplan,
 } from '../types/store';
-import { computeCellWorldCoords } from './geometry';
+import {
+  buildCellSlotCode,
+  computeCellWorldCoords,
+  getShelfRowSpecs,
+} from './geometry';
 
 export { computeCellWorldCoords };
 
@@ -14,8 +18,10 @@ export const DEFAULT_STORE_ID = 'flagship-shopinshop-01';
 export const ATRIUM_ROUND_STORE_ID = 'atrium-round-02';
 export const STREET_LSHAPE_STORE_ID = 'street-lshape-03';
 export const METRO_MICRO_STORE_ID = 'metro-micro-04';
+export const IRREGULAR_SHOWCASE_STORE_ID = 'irregular-showcase-05';
 
 export const PRESET_STORE_IDS = new Set([
+  IRREGULAR_SHOWCASE_STORE_ID,
   DEFAULT_STORE_ID,
   ATRIUM_ROUND_STORE_ID,
   STREET_LSHAPE_STORE_ID,
@@ -200,23 +206,28 @@ export function populateMockMerchandisingAndSales(
   for (const s of bundle.layout.skus) skuMap.set(s.code, { ...s });
   const mergedSkus = Array.from(skuMap.values());
 
-  const binCountBySku = new Map<string, number>();
+  const volumeBySku = new Map<string, number>();
   const nextCells: Cell[] = [];
 
   shelves.forEach((shelf, sIdx) => {
     const pool = pickShelfSkuPool(shelf, sIdx);
-    const groupSpan = shelf.shape === 'round' ? 1 : shelf.cols >= 6 ? 2 : 1;
+    const specs = getShelfRowSpecs(shelf);
 
-    for (let r = 0; r < shelf.rows; r++) {
-      for (let c = 0; c < shelf.cols; c++) {
+    specs.forEach((spec, r) => {
+      const rowCols = spec.cols;
+      const groupSpan = shelf.shape === 'round' ? 1 : rowCols >= 6 ? 2 : 1;
+
+      for (let c = 0; c < rowCols; c++) {
         const blockIdx = Math.floor(c / groupSpan);
         const skuCode =
-          pool[(r * Math.max(1, Math.ceil(shelf.cols / groupSpan)) + blockIdx) % pool.length];
-        binCountBySku.set(skuCode, (binCountBySku.get(skuCode) ?? 0) + 1);
-
+          pool[(r * Math.max(1, Math.ceil(rowCols / groupSpan)) + blockIdx) % pool.length];
         const coords = computeCellWorldCoords(shelf, r, c);
+        const volume = Number((coords.w * coords.h * coords.d).toFixed(4));
+        volumeBySku.set(skuCode, (volumeBySku.get(skuCode) ?? 0) + volume);
+
         nextCells.push({
           cellId: `${shelf.shelfId}_r${r}_c${c}`,
+          slotCode: buildCellSlotCode(shelf, r, c),
           shelfId: shelf.shelfId,
           row: r,
           col: c,
@@ -224,20 +235,22 @@ export function populateMockMerchandisingAndSales(
           y: coords.y,
           z: coords.z,
           w: coords.w,
-          h: shelf.binHeight,
+          h: coords.h,
           d: coords.d,
+          volume,
           facingAngle: coords.facingAngle,
           skuCode,
         });
       }
-    }
+    });
   });
 
   const today = getReferenceToday();
-  const basePerBinPerDay = 155 * salesScale;
+  // Baseline daily revenue per cubic meter of display space (~¥1,100/m³/day)
+  const basePerM3PerDay = 1100 * salesScale;
   const priceMap = new Map(mergedSkus.map((s) => [s.code, s.unitPrice ?? 26]));
   const sales: SaleRecord[] = [];
-  const activeCodes = Array.from(binCountBySku.keys());
+  const activeCodes = Array.from(volumeBySku.keys());
 
   for (let offset = 29; offset >= 0; offset--) {
     const dateStr = offsetDateISO(today, -offset);
@@ -246,12 +259,12 @@ export function populateMockMerchandisingAndSales(
     const weekendFactor = dow === 0 || dow === 6 ? 1.18 : 0.96;
 
     activeCodes.forEach((code, idx) => {
-      const bins = binCountBySku.get(code) ?? 1;
+      const volM3 = Math.max(0.05, volumeBySku.get(code) ?? 0.14);
       const profile = SKU_EFFICIENCY_PROFILE[code] ?? 1.0;
       const wave = Math.sin((offset + 1) * 1.65 + (idx + seedOffset) * 2.1) * 0.13;
       const amount = Math.max(
         20,
-        Math.round(bins * basePerBinPerDay * profile * weekendFactor * (1 + wave))
+        Math.round(volM3 * basePerM3PerDay * profile * weekendFactor * (1 + wave))
       );
       const unitPrice = priceMap.get(code) ?? 26;
       const qty = Math.max(1, Math.round(amount / unitPrice));
@@ -307,6 +320,13 @@ export const DEMO_SHELVES: Shelf[] = [
     shape: 'rect',
     rows: 4,
     cols: 6,
+    // 超市阶梯规格：顶3格、上中5格、下中4格、底层2大高深缸
+    rowSpecs: [
+      { cols: 3, binHeight: 0.36, binDepth: 0.44 },
+      { cols: 5, binHeight: 0.36, binDepth: 0.48 },
+      { cols: 4, binHeight: 0.42, binDepth: 0.54 },
+      { cols: 2, binHeight: 0.58, binDepth: 0.72 },
+    ],
     posX: -4.6,
     posY: 0,
     posZ: -4.55,
@@ -323,6 +343,12 @@ export const DEMO_SHELVES: Shelf[] = [
     shape: 'rect',
     rows: 4,
     cols: 6,
+    rowSpecs: [
+      { cols: 3, binHeight: 0.38, binDepth: 0.44 },
+      { cols: 5, binHeight: 0.36, binDepth: 0.48 },
+      { cols: 4, binHeight: 0.42, binDepth: 0.54 },
+      { cols: 2, binHeight: 0.58, binDepth: 0.72 },
+    ],
     posX: 0,
     posY: 0,
     posZ: -4.55,
@@ -355,6 +381,11 @@ export const DEMO_SHELVES: Shelf[] = [
     shape: 'rect',
     rows: 3,
     cols: 5,
+    rowSpecs: [
+      { cols: 3, binHeight: 0.34, binDepth: 0.42 },
+      { cols: 5, binHeight: 0.38, binDepth: 0.48 },
+      { cols: 2, binHeight: 0.54, binDepth: 0.66 },
+    ],
     posX: -3.2,
     posY: 0,
     posZ: 0.65,
@@ -458,6 +489,7 @@ export function createDemoStoreBundle(
       config: {
         threshold: 0.2,
         baseMode: 'all',
+        weightMode: 'volume',
         zeroSalesAsRed: true,
         categoryTargets: {},
       },
@@ -611,6 +643,7 @@ export function createAtriumRoundStoreBundle(
       config: {
         threshold: 0.2,
         baseMode: 'all',
+        weightMode: 'volume',
         zeroSalesAsRed: true,
         categoryTargets: {},
       },
@@ -742,6 +775,7 @@ export function createStreetLShapeStoreBundle(
       config: {
         threshold: 0.2,
         baseMode: 'all',
+        weightMode: 'volume',
         zeroSalesAsRed: true,
         categoryTargets: {},
       },
@@ -856,6 +890,7 @@ export function createMetroMicroStoreBundle(
       config: {
         threshold: 0.2,
         baseMode: 'all',
+        weightMode: 'volume',
         zeroSalesAsRed: true,
         categoryTargets: {},
       },
@@ -879,8 +914,240 @@ export function createMetroMicroStoreBundle(
   return populateMockMerchandisingAndSales(base, 0.72, 13);
 }
 
+/**
+ * Preset #5 (Irregular Fixtures Showcase · 13.6m × 9.8m):
+ * Showcases 6 distinct irregular retail fixtures in one store:
+ *  1) A1: 4-tier supermarket stepped wall rack (3 / 5 / 4 asymmetric / 2 tall-deep bulk)
+ *  2) A2: Single-cell mixed L×W×H wall rack (different height & protruding depth per cell in same tier!)
+ *  3) B1: Pyramid tapered island (row widths taper from 250cm base to 156cm top)
+ *  4) B2: Bulk dump-bin + 4 topper bins endcap
+ *  5) R1: Stepped 360° circular tower island (8 shallow top / 6 mid / 4 deep bottom)
+ *  6) C1: Stepped curved arc entrance counter (5 top / 3 deep base)
+ */
+export function createIrregularShowcaseStoreBundle(
+  storeId = IRREGULAR_SHOWCASE_STORE_ID,
+  ownerId = 'demo-system'
+): StoreBundle {
+  const floorplan: StoreFloorplan = {
+    widthMeters: 13.6,
+    depthMeters: 9.8,
+    wallHeight: 3.4,
+    entranceSide: 'south',
+    floorBlocks: [
+      { id: 'fb-ir-p1', label: '西南立柱', kind: 'pillar', x: -6.1, z: 3.7, w: 0.65, d: 0.65 },
+      { id: 'fb-ir-p2', label: '东南立柱', kind: 'pillar', x: 6.1, z: 3.7, w: 0.65, d: 0.65 },
+    ],
+  };
+
+  const shelves: Shelf[] = [
+    {
+      shelfId: 'md05-stepped-wall',
+      name: 'A1 · 阶梯变格主墙架',
+      zone: '北西阶梯主墙',
+      type: 'wall',
+      shape: 'rect',
+      rows: 4,
+      cols: 5,
+      rowSpecs: [
+        { cols: 3, rowWidth: 2.36, binHeight: 0.34, binDepth: 0.4 },
+        { cols: 5, binHeight: 0.36, binDepth: 0.46 },
+        {
+          cols: 4,
+          binHeight: 0.44,
+          binDepth: 0.54,
+          cellWidths: [0.56, 1.02, 0.62, 0.62],
+          cellHeights: [0.42, 0.5, 0.44, 0.42],
+          cellDepths: [0.52, 0.6, 0.54, 0.52],
+        },
+        { cols: 2, binHeight: 0.62, binDepth: 0.74 },
+      ],
+      posX: -3.2,
+      posY: 0,
+      posZ: -4.15,
+      rotationY: 0,
+      binWidth: 0.58,
+      binHeight: 0.44,
+      binDepth: 0.54,
+    },
+    {
+      shelfId: 'md05-mixed-cells',
+      name: 'A2 · 单格错落异形墙架',
+      zone: '北东单格定制墙',
+      type: 'wall',
+      shape: 'rect',
+      rows: 3,
+      cols: 4,
+      rowSpecs: [
+        {
+          cols: 3,
+          binHeight: 0.38,
+          binDepth: 0.42,
+          cellWidths: [0.76, 1.18, 0.76],
+          cellHeights: [0.3, 0.5, 0.3],
+          cellDepths: [0.38, 0.5, 0.38],
+        },
+        {
+          cols: 4,
+          binHeight: 0.42,
+          binDepth: 0.48,
+          cellWidths: [0.52, 0.94, 0.58, 0.62],
+          cellHeights: [0.32, 0.52, 0.4, 0.3],
+          cellDepths: [0.44, 0.64, 0.48, 0.44],
+        },
+        {
+          cols: 2,
+          binHeight: 0.58,
+          binDepth: 0.66,
+          cellWidths: [1.74, 0.96],
+          cellHeights: [0.64, 0.44],
+          cellDepths: [0.76, 0.54],
+        },
+      ],
+      posX: 3.1,
+      posY: 0,
+      posZ: -4.15,
+      rotationY: 0,
+      binWidth: 0.66,
+      binHeight: 0.46,
+      binDepth: 0.54,
+    },
+    {
+      shelfId: 'md05-pyramid-island',
+      name: 'B1 · 金字塔收窄中岛',
+      zone: '左翼金字塔区',
+      type: 'island',
+      shape: 'rect',
+      rows: 3,
+      cols: 4,
+      rowSpecs: [
+        { cols: 3, rowWidth: 1.56, binHeight: 0.34, binDepth: 0.38 },
+        { cols: 4, rowWidth: 2.08, binHeight: 0.42, binDepth: 0.5 },
+        { cols: 2, rowWidth: 2.54, binHeight: 0.58, binDepth: 0.68 },
+      ],
+      posX: -4.1,
+      posY: 0,
+      posZ: -0.15,
+      rotationY: 0,
+      binWidth: 0.6,
+      binHeight: 0.44,
+      binDepth: 0.52,
+    },
+    {
+      shelfId: 'md05-bulk-endcap',
+      name: 'B2 · 量贩大槽错层端架',
+      zone: '右翼量贩堆头区',
+      type: 'endcap',
+      shape: 'rect',
+      rows: 2,
+      cols: 4,
+      rowSpecs: [
+        { cols: 4, rowWidth: 1.72, binHeight: 0.36, binDepth: 0.42 },
+        {
+          cols: 1,
+          rowWidth: 1.72,
+          binHeight: 0.64,
+          binDepth: 0.78,
+          cellWidths: [1.72],
+          cellHeights: [0.64],
+          cellDepths: [0.78],
+        },
+      ],
+      posX: 4.2,
+      posY: 0,
+      posZ: -0.15,
+      rotationY: 0,
+      binWidth: 0.4,
+      binHeight: 0.48,
+      binDepth: 0.58,
+    },
+    {
+      shelfId: 'md05-stepped-round',
+      name: 'R1 · 阶梯 360° 圆形塔岛',
+      zone: '中庭阶梯圆岛',
+      type: 'island',
+      shape: 'round',
+      rows: 3,
+      cols: 6,
+      rowSpecs: [
+        { cols: 8, binHeight: 0.34, binDepth: 0.34 },
+        { cols: 6, binHeight: 0.42, binDepth: 0.48 },
+        { cols: 4, binHeight: 0.56, binDepth: 0.64 },
+      ],
+      posX: 0,
+      posY: 0,
+      posZ: -0.35,
+      rotationY: 0,
+      radius: 1.5,
+      startAngle: 0,
+      sweepAngle: Math.PI * 2,
+      binWidth: 0.58,
+      binHeight: 0.44,
+      binDepth: 0.52,
+    },
+    {
+      shelfId: 'md05-stepped-arc',
+      name: 'C1 · 入口弧形阶梯迎宾台',
+      zone: '入口黄金焦点区',
+      type: 'endcap',
+      shape: 'arc',
+      rows: 2,
+      cols: 5,
+      rowSpecs: [
+        { cols: 5, binHeight: 0.36, binDepth: 0.38 },
+        { cols: 3, binHeight: 0.54, binDepth: 0.58 },
+      ],
+      posX: 0,
+      posY: 0,
+      posZ: 2.65,
+      rotationY: 0,
+      radius: 1.25,
+      startAngle: -Math.PI / 2,
+      sweepAngle: Math.PI,
+      binWidth: 0.54,
+      binHeight: 0.44,
+      binDepth: 0.48,
+    },
+  ];
+
+  const base: StoreBundle = {
+    meta: {
+      id: storeId,
+      storeCode: 'MD-005',
+      name: '万象汇 · 异形货架全场景样板店',
+      description:
+        '全异形陈列体验店（13.6m × 9.8m · 阶梯变格墙架 + 同层单格高低凸出组合 + 金字塔收窄岛 + 量贩大槽 + 阶梯圆岛 + 弧形台）',
+      ownerId,
+      isPublicShare: true,
+      config: {
+        threshold: 0.2,
+        baseMode: 'all',
+        weightMode: 'volume',
+        zeroSalesAsRed: true,
+        categoryTargets: {},
+      },
+      shelfCount: shelves.length,
+      cellCount: 0,
+    },
+    layout: {
+      storeId,
+      ownerId,
+      isPublicShare: true,
+      version: 1,
+      floorplan,
+      shelves,
+      cells: [],
+      skus: DEMO_SKUS.map((s) => ({ ...s })),
+    },
+    sales: [],
+    isCloudSynced: false,
+  };
+
+  return populateMockMerchandisingAndSales(base, 1.18, 4);
+}
+
 export function createPresetStoreBundles(): StoreBundle[] {
   return [
+    createIrregularShowcaseStoreBundle(),
     createDemoStoreBundle(),
     createAtriumRoundStoreBundle(),
     createStreetLShapeStoreBundle(),
@@ -916,6 +1183,7 @@ export function createBlankStoreBundle(
       config: {
         threshold: 0.2,
         baseMode: 'all',
+        weightMode: 'volume',
         zeroSalesAsRed: true,
         categoryTargets: {},
       },

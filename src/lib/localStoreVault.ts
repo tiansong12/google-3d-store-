@@ -9,9 +9,9 @@ import type {
   StorePackageFile,
 } from '../types/store';
 
-const VAULT_STORAGE_KEY = 'store3d:vault:v3';
-const LEGACY_VAULT_STORAGE_KEY = 'store3d:vault:v2';
-const ACTIVE_STORE_KEY = 'store3d:activeStoreId:v2';
+const VAULT_STORAGE_KEY = 'store3d:vault:v5';
+const LEGACY_VAULT_STORAGE_KEYS = ['store3d:vault:v4', 'store3d:vault:v3', 'store3d:vault:v2'];
+const ACTIVE_STORE_KEY = 'store3d:activeStoreId:v3';
 const LOCAL_BATCHES_PREFIX = 'store3d:batches:v2:';
 
 const IDB_NAME = 'store3d-assets-db';
@@ -124,31 +124,42 @@ export function loadVaultStores(): StoreBundle[] {
   try {
     const raw = window.localStorage.getItem(VAULT_STORAGE_KEY);
     if (!raw) {
-      // Seamlessly migrate any user-created custom stores from v2 while refreshing the 4 redesigned demo stores
-      const customFromV2: StoreBundle[] = [];
-      try {
-        const legacyRaw = window.localStorage.getItem(LEGACY_VAULT_STORAGE_KEY);
-        if (legacyRaw) {
+      // Seamlessly migrate any user-created custom stores from v3/v2 while refreshing the 4 redesigned demo stores
+      const customFromLegacy: StoreBundle[] = [];
+      const seenCustomIds = new Set<string>();
+      let seq = 5;
+      for (const legacyKey of LEGACY_VAULT_STORAGE_KEYS) {
+        try {
+          const legacyRaw = window.localStorage.getItem(legacyKey);
+          if (!legacyRaw) continue;
           const legacyParsed = JSON.parse(legacyRaw);
           if (Array.isArray(legacyParsed)) {
-            let seq = 5;
             for (const item of legacyParsed) {
-              if (item?.meta?.id && !PRESET_STORE_IDS.has(item.meta.id)) {
-                customFromV2.push({
+              const id = item?.meta?.id;
+              if (id && !PRESET_STORE_IDS.has(id) && !seenCustomIds.has(id)) {
+                seenCustomIds.add(id);
+                customFromLegacy.push({
                   ...item,
                   meta: {
                     ...item.meta,
                     storeCode: item.meta.storeCode || `MD-${String(seq++).padStart(3, '0')}`,
+                    config: {
+                      threshold: item.meta.config?.threshold ?? 0.2,
+                      baseMode: item.meta.config?.baseMode === 'category' ? 'category' : 'all',
+                      weightMode: item.meta.config?.weightMode ?? 'volume',
+                      zeroSalesAsRed: item.meta.config?.zeroSalesAsRed ?? true,
+                      categoryTargets: item.meta.config?.categoryTargets ?? {},
+                    },
                   },
                 });
               }
             }
           }
+        } catch {
+          // ignore legacy parse issues
         }
-      } catch {
-        // ignore legacy parse issues
       }
-      const seeded = [...customFromV2, ...presets];
+      const seeded = [...customFromLegacy, ...presets];
       persistVaultStores(seeded);
       return seeded;
     }
